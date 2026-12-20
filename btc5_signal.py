@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v126"
+VERSION = "v127"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -2566,7 +2566,8 @@ box-shadow:0 5px 0 rgba(0,0,0,.35);pointer-events:none;opacity:0;transform:trans
 @media (max-width:1500px){.ph{gap:8px}.rec{gap:6px;font-size:12px}.rec .wl,.rec.rs .wl{font-size:18px}.rec .pct,.rec.rs .pct{font-size:14px}.rec.rs{padding-left:8px}}
 
 /* price to beat + BTC + gap */
-.facts{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:12px;margin-top:14px}
+.facts{display:grid;grid-template-columns:1fr auto;gap:12px;margin-top:14px}
+.facts .f2[hidden],.ph small[hidden],.ph .cs[hidden]{display:none}
 .facts .k{font-size:13px;color:var(--mute)}
 .facts .v{font:700 26px/1.1 var(--cond)}
 .facts .ptb{font:800 clamp(34px,4.2vw,46px)/1 var(--cond);letter-spacing:-.005em}
@@ -2885,12 +2886,12 @@ main{height:100vh;display:flex;flex-direction:column;padding-bottom:10px}
 <div class="panels" id="panels"></div>
 
 <template id="tpl"><section class="panel" id="panel-@" aria-label="@-minute market"><svg class="lights" aria-hidden="true"><rect class="lb"/><rect class="la"/></svg>
-<div class="ph"><h2 id="h1-@">5 min<small id="winlbl-@"></small></h2><span class="cs" id="cs-@"></span>
+<div class="ph"><h2 id="h1-@">5 min<small id="winlbl-@" hidden></small></h2><span class="cs" id="cs-@" hidden></span>
 <div class="rec"><span>Calls</span><b class="wl c" id="rec-@">0–0</b><b class="pct c" id="pct-@"></b><span id="strk-@" hidden></span></div><div class="rec rs" id="srecbox-@" title="Quick scalps: a win is a sell above the price you paid"><span>Scalps</span><b class="wl" id="srec-@">0–0</b><b class="pct" id="spct-@"></b></div></div>
 
 <div class="facts">
 <div class="f1"><div class="k">Price to beat <span id="opsrc-@"></span></div><div class="ptb c" id="op-@">–</div></div>
-<div class="f2"><div class="k" id="pxk-@">BTC now</div><div class="v c" id="px-@">–</div></div>
+<div class="f2" hidden><div class="k" id="pxk-@">BTC now</div><div class="v c" id="px-@">–</div></div>
 <div class="r"><div class="k">Gap</div><div class="v c" id="gap-@">–</div></div>
 </div>
 <div id="errs-@" class="banner" role="status" hidden></div>
