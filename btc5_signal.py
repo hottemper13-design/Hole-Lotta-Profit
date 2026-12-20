@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v123"
+VERSION = "v124"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -2729,7 +2729,7 @@ background:var(--well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2
 :root[data-style=donut] .meter{display:none}
 :root[data-style=donut] .ring{display:block;position:relative;width:112px;height:112px;align-self:center}
 :root[data-style=donut] .ring svg{width:100%;height:100%;display:block}
-:root[data-style=donut] .glz{transition:stroke-dasharray .5s,stroke .3s}
+:root[data-style=donut] .glz path{transition:fill .3s}
 :root[data-style=donut] .rv{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:900 20px/1 var(--body);color:var(--ink)}
 :root[data-style=donut] .rv .rl{font:800 11px/1 var(--body);letter-spacing:.02em}
 :root[data-style=donut] .deck{grid-template-columns:112px minmax(0,1fr) auto}
@@ -2863,7 +2863,7 @@ main{height:100vh;display:flex;flex-direction:column;padding-bottom:10px}
 
 <div class="dec">
 <div class="deck" id="deck-@" data-state="wait">
-<div class="ring" id="ring-@"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="44" fill="none" stroke="#c98b56" stroke-width="26"/><circle class="glz" id="glz-@" cx="60" cy="60" r="44" fill="none" stroke="var(--mute)" stroke-width="20" stroke-linecap="round" stroke-dasharray="0 999" transform="rotate(-90 60 60)"/></svg><b class="rv" id="rv-@">–</b></div>
+<div class="ring" id="ring-@"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="62.5" r="44" fill="none" stroke="#1c100d" stroke-opacity=".35" stroke-width="27"/><circle cx="60" cy="60" r="44" fill="none" stroke="#d8995a" stroke-width="26"/><circle cx="60" cy="60" r="56.3" fill="none" stroke="#b9773f" stroke-width="2" opacity=".75"/><circle cx="60" cy="60" r="31.7" fill="none" stroke="#b9773f" stroke-width="2" opacity=".75"/><g class="glz" id="glz-@"></g></svg><b class="rv" id="rv-@">–</b></div>
 <div class="meter" role="img" id="meter-@" aria-label="Model confidence"><div class="fill" id="fill-@"></div><i class="t80"></i><i class="t95"></i></div>
 <div class="plate" id="plate-@"><div class="vword" id="verdict-@" aria-live="polite">Getting ready</div><div class="vtag" id="vtag-@" hidden></div></div>
 <div class="clock" id="clock-@"><div class="k">Time left</div><div class="tau c" id="tau-@">–:––</div><div class="track"><i id="trk-@"></i></div></div>
@@ -3164,6 +3164,19 @@ for(let s=0;s<=10;s++){const u=s/10;k.push({transform:`translate(${cx+dx*u-6}px,
 d.animate(k,{duration:800+Math.random()*400,easing:"linear"}).onfinish=()=>d.remove()}}
 ["railL","railR"].forEach(id=>$(id).addEventListener("click",e=>{const s=e.target.closest("svg");if(s)donutPop(s)}));
 // Christmas: a little Santa hat on every donut (header, side rails, and the big win donut)
+// the confidence wheel: glaze piped round a baked donut, filling to the model's chance, with sprinkles on the frosted part
+function frostGlaze(p,col){const c=60,R=44,a0=-Math.PI/2,a1=a0+Math.PI*2*Math.max(.03,Math.min(1,p)),n=Math.max(10,Math.round(150*p));
+ const ro=t=>R+11.2+1.8*Math.sin(t*11)+.9*Math.sin(t*5+1),ri=t=>R-10-1.1*Math.sin(t*9+2),pt=(t,r)=>(c+Math.cos(t)*r).toFixed(2)+" "+(c+Math.sin(t)*r).toFixed(2);
+ let d="";for(let i=0;i<=n;i++){const t=a0+(a1-a0)*i/n;d+=(i?"L":"M")+pt(t,ro(t))}
+ const full=p>=.995;
+ if(!full){const e=(ro(a1)-ri(a1))/2;d+="A"+e.toFixed(2)+" "+e.toFixed(2)+" 0 0 1 "+pt(a1,ri(a1))}else d+="Z M"+pt(a0,ri(a0));
+ for(let i=full?0:n;full?i<=n:i>=0;full?i++:i--){const t=a0+(a1-a0)*i/n;d+="L"+pt(t,ri(t))}
+ if(!full){const e=(ro(a0)-ri(a0))/2;d+="A"+e.toFixed(2)+" "+e.toFixed(2)+" 0 0 1 "+pt(a0,ro(a0))}d+="Z";
+ const cols=["#fff6ee","#7fe0b0","#ffd966","#8fd3ff","#b98cff","#ff9a5a","#ff8fb1"],m=Math.round(18*p);let spr="",z=5;
+ for(let i=0;i<m;i++){z=(z*16807)%2147483647;const t=a0+(a1-a0)*((i+.5)/m)+((z%100)/100-.5)*.12,r=R+((z%7)-3)*1.5,x=c+Math.cos(t)*r,y=c+Math.sin(t)*r;
+  spr+='<rect x="'+(x-3.3).toFixed(1)+'" y="'+(y-1.1).toFixed(1)+'" width="6.6" height="2.2" rx="1.1" fill="'+cols[i%cols.length]+'" transform="rotate('+(z%180)+' '+x.toFixed(1)+' '+y.toFixed(1)+')"/>'}
+ return '<path d="'+d+'" fill="'+col+'" fill-rule="evenodd" stroke="#1c100d" stroke-opacity=".2" stroke-width="1.2"/>'+
+  (p>.12?'<path d="M'+pt(-2.55,R+3)+' A'+(R+3)+' '+(R+3)+' 0 0 1 '+pt(-1.95,R+3)+'" fill="none" stroke="#fff" stroke-opacity=".38" stroke-width="3.4" stroke-linecap="round"/>':"")+spr}
 (function(){const NS="http://www.w3.org/2000/svg";
 // frosting all the way round (like a real glazed donut) instead of only the top half; each donut keeps its own colour
 const frostPath=(cx,cy,R,seed)=>{let d="";for(let i=0;i<=72;i++){const t=i/72*6.2832,r=R+1.7*Math.sin(9*t+seed)+0.9*Math.sin(5*t+seed*2);d+=(i?"L":"M")+(cx+Math.cos(t)*r).toFixed(2)+" "+(cy+Math.sin(t)*r*.97).toFixed(2)}return d+"Z"};
@@ -3312,8 +3325,8 @@ const vw=q("verdict");const vtxt=!has?"Getting ready":st==="call"?(s.missed?"Mis
 const vt=q("vtag");vt.hidden=!has||st==="wait";
 if(has)vt.textContent=st==="call"?pc(s.sure)+" sure, "+(s.kind==="early"?"early entry":s.kind==="value"?"value entry":"locked in"):st==="out"?({target:"Target "+c(s.target_px)+" reached",time:"Time exit",stop:"Stop hit at $"+Math.round(s.stop_px||0).toLocaleString()}[s.exit]||"Call cancelled"):st==="chop"?"Chop":st==="wait"&&s.held?(s.lean==="UP"?"Leans Up ":"Leans Down ")+pc(s.sure)+" · "+s.held:s.maybe?(s.lean==="UP"?"Up":"Down")+" not confirmed, "+pc(s.sure):"";
 const leanCol=(st==="call"?s.side:s.lean)==="UP"?"var(--up)":"var(--dn)";
-{const g=q("glz"),L=2*Math.PI*44,fr=has?Math.max(0,Math.min(1,s.sure)):0;g.setAttribute("stroke-dasharray",(fr*L).toFixed(1)+" "+L.toFixed(1));g.style.opacity=fr>0?1:0;
-g.setAttribute("stroke",!has||(!s.maybe&&st==="wait")?"#d6b3a3":st==="out"?"var(--amber)":st==="chop"?"#d6b3a3":leanCol);{const ls=st==="call"||st==="out"?(s.side||s.lean):s.lean;q("rv").innerHTML=has&&ls?'<span class="rl" style="color:'+leanCol+'">'+(ls==="UP"?"▲ Up":"▼ Down")+"</span>"+pc(s.sure):"–"}}
+{const g=q("glz"),fr=has?Math.max(0,Math.min(1,s.sure)):0,gc=!has||(!s.maybe&&st==="wait")?"#f3dccf":st==="out"?"var(--amber)":st==="chop"?"#f3dccf":leanCol,gk=Math.round(fr*100)+"|"+gc;
+if(g.dataset.k!==gk){g.dataset.k=gk;g.innerHTML=fr>0?frostGlaze(fr,gc):""}{const ls=st==="call"||st==="out"?(s.side||s.lean):s.lean;q("rv").innerHTML=has&&ls?'<span class="rl" style="color:'+leanCol+'">'+(ls==="UP"?"▲ Up":"▼ Down")+"</span>"+pc(s.sure):"–"}}
 q("fill").style.height=has?Math.round(s.sure*100)+"%":"50%";q("fill").style.background=!has||(!s.maybe&&st==="wait")?"var(--mute)":st==="out"?"var(--amber)":leanCol;
 q("meter").setAttribute("aria-label",has?"Model confidence "+pc(s.sure)+" for "+(s.lean==="UP"?"Up":"Down")+". A call needs 95%.":"Model confidence");
 if(ST[cur].st!==state&&(state==="up"||state==="dn"||state==="out")){const p=q("plate");p.classList.remove("flash");void p.offsetWidth;p.classList.add("flash")}ST[cur].st=state;
