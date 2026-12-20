@@ -1,0 +1,9 @@
+__pycache__/
+*.csv
+*.log
+app_port.txt
+.app_storage/
+.app_window/
+.build/
+btc5_signal_previous.py
+btc5_signal_github.py

@@ -1,0 +1,17 @@
+# Hole Lotta Profit
+
+Signal-only dashboard for Polymarket US "Bitcoin Up or Down" markets (5-minute and 15-minute), plus 15-minute gold.
+It **never places orders**: it says what to buy, when to enter and when to exit, and logs every window.
+
+## Auto-update
+The running bot checks this repo every 5 minutes. When `version.txt` names a newer version than the one running,
+it downloads `btc5_signal.py`, checks that the file is complete and valid Python, waits until no call or scalp is
+live, installs it (keeping the old file as `btc5_signal_previous.py`) and restarts in about 2 seconds.
+
+To publish an update: change `btc5_signal.py` (its `VERSION = "vNN"` line), then set `version.txt` to the same
+`vNN`. Update both in the same commit.
+
+## Files
+- `btc5_signal.py` - the bot and its web dashboard (Python standard library only)
+- `version.txt` - the version the running bots should be on
+- `hlp_app.py`, `Build app.py`, `hlp_bot.ico` - the Windows desktop app (pywebview) and its build script
