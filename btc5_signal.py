@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v125"
+VERSION = "v126"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -1436,9 +1436,9 @@ def restart_self():
 
 # ---------------------------------------------------------------------------------------------------------------
 # AUTO-UPDATE FROM GITHUB
-# Every few minutes the main copy reads version.txt from the Hole-Lotta-Profit repo. When it names a newer version, it
-# downloads btc5_signal.py, checks the file is complete and valid Python, waits until no call or scalp is live on any
-# market, then installs it (the old file is kept as btc5_signal_previous.py) and restarts in about 2 seconds.
+# Every 15 seconds the main copy reads version.txt from the Hole-Lotta-Profit repo. When it names a newer version, it
+# downloads btc5_signal.py, checks the file is complete and valid Python, and lights up the Update button. Clicking
+# Update installs it right away (the old file is kept as btc5_signal_previous.py) and restarts in about 2 seconds.
 GH_REPO = "hottemper13-design/Hole-Lotta-Profit"
 GH_EVERY = 15           # seconds between checks: GitHub doesn't count "not changed" answers (HTTP 304) against its hourly limit
 GH = {"state": "starting", "remote": None, "checked": 0, "err": None, "pending": None}
@@ -1481,7 +1481,24 @@ def busy_now():
     return False
 
 
+def gh_fetch(v):
+    """Download version v from GitHub into the bot's folder, check it, and return its path."""
+    path = os.path.join(HERE, "btc5_signal_github.py")
+    if GH.get("pending") == v and os.path.exists(path):
+        return path
+    data = gh_get("btc5_signal.py")
+    txt = data.decode("utf-8")
+    if ('VERSION = "%s"' % v) not in txt or _PAGE_MARK not in txt:
+        raise RuntimeError("downloaded file doesn't match version.txt (%s)" % v)
+    compile(txt, "btc5_signal.py", "exec")   # refuse a broken or half-downloaded file
+    with open(path, "wb") as f:
+        f.write(data)
+    GH["pending"] = v
+    return path
+
+
 def gh_loop():
+    """Watch GitHub for a newer version and light up the Update button. Installing happens only when you click it."""
     time.sleep(5)
     while True:
         wait = GH_EVERY
@@ -1490,34 +1507,39 @@ def gh_loop():
             v = raw.decode("utf-8", "ignore").strip() if raw is not None else (GH.get("remote") or "")
             GH.update(remote=v, checked=time.time(), err=None)
             if v.startswith("v") and _vnum(v) > _vnum(VERSION):
-                path = os.path.join(HERE, "btc5_signal_github.py")
-                if GH.get("pending") != v or not os.path.exists(path):
-                    data = gh_get("btc5_signal.py")
-                    txt = data.decode("utf-8")
-                    if ('VERSION = "%s"' % v) not in txt or _PAGE_MARK not in txt:
-                        raise RuntimeError("downloaded file doesn't match version.txt (%s)" % v)
-                    compile(txt, "btc5_signal.py", "exec")   # refuse a broken or half-downloaded file
-                    with open(path, "wb") as f:
-                        f.write(data)
-                    GH["pending"] = v
-                if busy_now():
-                    GH["state"] = "waiting"
-                    wait = 15
-                else:
-                    GH["state"] = "installing"
-                    install_update(path)
-                    try:
-                        os.remove(path)
-                    except Exception:
-                        pass
-                    restart_self()
+                gh_fetch(v)   # downloaded and checked ahead of time, so clicking Update is instant
+                GH["state"] = "available"
             else:
                 GH["state"] = "up to date"
         except Exception as e:
             GH["err"] = str(e)[:200]
-            GH["state"] = "can't reach GitHub" if isinstance(e, (urllib.error.URLError, OSError, TimeoutError)) and not isinstance(e, SyntaxError) else "update failed (kept the current version)"
-            wait = 120
+            GH["state"] = "can't reach GitHub" if isinstance(e, (urllib.error.URLError, OSError, TimeoutError)) and not isinstance(e, SyntaxError) else "update check failed"
+            wait = 60
         time.sleep(wait)
+
+
+def gh_update_now():
+    """The Update button: get the newest version from GitHub and install it right away."""
+    try:
+        v = gh_get("version.txt").decode("utf-8", "ignore").strip()
+        GH.update(remote=v, checked=time.time(), err=None)
+    except Exception as e:
+        return {"github": False, "why": "Couldn't reach GitHub (%s)." % str(e)[:120]}
+    if not (v.startswith("v") and _vnum(v) > _vnum(VERSION)):
+        GH["state"] = "up to date"
+        return {"github": True, "current": VERSION, "found": VERSION, "why": "You're up to date."}
+    try:
+        path = gh_fetch(v)
+        GH["state"] = "installing"
+        install_update(path)
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+    except Exception as e:
+        return {"github": True, "current": VERSION, "found": v, "installed": False, "error": str(e)[:200]}
+    threading.Thread(target=restart_self, daemon=True).start()
+    return {"github": True, "current": VERSION, "found": v, "installed": True}
 
 
 def shutdown():
@@ -2376,6 +2398,10 @@ class H(BaseHTTPRequestHandler):
                 self.send(json.dumps({"ok": True}), "application/json")
                 threading.Thread(target=shutdown, daemon=True).start()
                 return
+            g = gh_update_now()   # GitHub first; a file dropped into the bot's folder still works as a fallback
+            if g.get("installed") or g.get("why") == "You're up to date." or g.get("error"):
+                self.send(json.dumps(g), "application/json")
+                return
             r = find_update()
             if r.get("path"):
                 try:
@@ -3044,13 +3070,15 @@ function duckRadio(ms){if(!RAD.live)return;RAD.duck=.25;radioGain();clearTimeout
 $("radio").onclick=e=>{e.stopPropagation();ac();RAD.on=!RAD.on;store("radio",RAD.on?"1":"0");setTimeout(radioSync,60)};
 $("xmas").setAttribute("aria-pressed",String(RAD.xmas));
 $("upd").onclick=async()=>{const b=$("upd"),say=(t,ms)=>{b.textContent=t;if(ms)setTimeout(()=>{b.textContent="Update";b.disabled=false},ms)};
+const live=shown().some(m=>{const x=ST[m].s;return x&&(x.state==="call"||(x.lag&&x.lag.live))});
+if(live&&!confirm("A call or scalp is live. Updating restarts the bot for about 2 seconds and it stops tracking that trade's exit. Update anyway?"))return;
 b.disabled=true;say("Checking…");
 try{const r=await (await fetch("/api/update",{cache:"no-store"})).json();
  if(r.installed){say("Installing "+r.found+"…");const t0=Date.now();
   const poll=async()=>{try{const d=await (await fetch("/api/debug",{cache:"no-store"})).json();if(d.version===r.found){location.reload();return}}catch(e){}
    if(Date.now()-t0<60000)setTimeout(poll,1000);else say("Restart the app to finish",6000)};setTimeout(poll,1500)}
  else if(r.ok===false)say("Only on the bot's computer",4000);
- else say(r.found&&r.why==="You're up to date."?"Up to date ("+r.current+")":r.error?"Update failed":"No new version in the folder",4000)}
+ else say(r.why==="You're up to date."?"Up to date ("+r.current+")":r.error?"Update failed":"No new version found",4000)}
 catch(e){say("Update failed",4000)}};
 $("xmas").onclick=e=>{e.stopPropagation();ac();RAD.xmas=!RAD.xmas;store("rxmas",RAD.xmas?"1":"0");$("xmas").setAttribute("aria-pressed",String(RAD.xmas));
 RAD.song=null;newSong();if(actx)RAD.next=Math.max(RAD.next,actx.currentTime+.4);if(!RAD.on){RAD.on=true;store("radio","1")}setTimeout(radioSync,60)};
@@ -3399,8 +3427,8 @@ if((s.errors||[]).length)bad=true;parts.push((m===115?"Gold 15m":m+"m")+" "+labe
 const ok=res.find(r=>r.s);
 // auto-update: once the bot restarts on a new version, reload the page onto it; the Update button shows what's coming
 if(ok&&ok.s.version&&ok.s.version!=="VERSION_TAG"){location.reload();return}
-{const g=ok&&ok.s.gh,u=$("upd");if(g&&u){u.title="Auto-updates from GitHub ("+g.state+(g.remote?", latest "+g.remote:"")+"). Click to install a file from the bot's folder instead.";
- if(g.state==="waiting"&&g.pending){u.textContent=g.pending+" ready · after this call";u.classList.add("pend")}else if(g.state==="installing"){u.textContent="Updating…"}else{u.textContent="Update";u.classList.remove("pend")}}}
+{const g=ok&&ok.s.gh,u=$("upd");if(g&&u&&!u.disabled){u.title="Updates from GitHub ("+g.state+(g.remote?", latest "+g.remote:"")+"). Click to update now.";
+ if(g.state==="available"&&g.remote){u.textContent="Update to "+g.remote;u.classList.add("pend")}else if(g.state==="installing"){u.textContent="Updating…"}else{u.textContent="Update";u.classList.remove("pend")}}}
 {const M=(ok&&ok.s.maint)||{};$("maint").hidden=!M.down;
 const tz=x=>{try{return new Intl.DateTimeFormat([],{timeZoneName:"short"}).formatToParts(new Date(x*1000)).find(p=>p.type==="timeZoneName").value}catch(e){return ""}},hm=x=>new Date(x*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}),
 day=x=>{const d=new Date(x*1000),n=new Date();return d.toDateString()===n.toDateString()?"":d.toLocaleDateString([],{weekday:"short"})+" "},
