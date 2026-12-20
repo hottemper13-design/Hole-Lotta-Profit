@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v136"
+VERSION = "v137"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -58,6 +58,17 @@ VALUE_STEADY = 5       # ...for this many seconds in a row (was 10: too slow, th
 VALUE_LO, VALUE_HI = 0.30, 0.85   # ...with the price in this range...
 VALUE_PR_MIN = -0.3 if (MINUTES == 15 and not GOLD) else None   # 15-minute: no value call while spot pressure is this strongly against it
 #   (Dec 18-20: those calls were right 31% of the time, 16 calls, -$5.73 held to the end; with pressure above it, 71% and +$4.46)
+# 15-minute BTC uses the rules of "Polymarket 15M AI" (Dec 20: 10 of 10 strong calls right, +$3.28 a share). A call needs ALL of:
+CHK15 = MINUTES == 15 and not GOLD
+C15_MAX_TAU, C15_MIN_TAU = 240, 65   # 4:00 to 1:05 left
+C15_MIN_P = 0.78                     # the model at least 78% sure
+C15_EDGE = 0.04                      # at least 4 points over the price after the fee
+C15_MIN_SIGNALS = 3                  # 3 of 4 signals: cushion, trend, order book, momentum
+C15_CUSHION = 35.0                   # signal: BTC at least $35 past the price to beat on the called side
+C15_BOOK_MIN = -0.25                 # signal: the market's order book not leaning against the call by more than this
+C15_REVERSAL = 0.6                   # signal: BTC hasn't reversed more than 0.6 of a normal minute's move in the last minute
+C15_MAX_CROSSES, C15_MAX_JUMP, C15_MAX_SIG_BPS = 4, 4.0, 12.0   # safety: <=4 crosses of the price to beat in 5 min, no 15-second jump
+#   over 4 normal moves, 1-minute volatility under 12 basis points
 VALUE_MIN_Z = 0.35     # ...and BTC at least this many "expected moves" past the price to beat on the called side. Calls closer than that
                        # were coin flips: 3 wins, 5 losses, -32¢ total (Dec 18-19), while every call further away made money
 VALUE_MAX_TAU = 180 if MINUTES == 5 else 9999   # 5m: no value calls with more than 3:00 left. On live prices (Dec 19) calls with over 3:00 left
@@ -650,6 +661,48 @@ def mid_at(t0):
     return best
 
 
+def check15(side, now, px, op):
+    """The 15M AI checks for one side: its 4 signals (cushion, 9/21 EMA trend on 15-second bars, order book, momentum) and safety gates."""
+    sg = sigma_per_sec()
+    pts = [(t, p) for t, p in list(prices) if now - t <= 960]
+    if sg is None or px is None or op is None or len(pts) < 300:
+        return {"data": False, "n": 0, "sig": {}, "gates": {}, "gates_ok": False}
+    sgn = 1 if side == "UP" else -1
+    bs = S.get("basis", 0.0) if S["us"] else 0.0
+    bars, cur = [], None
+    for t, p in pts:
+        b = int(t // 15)
+        if b != cur:
+            bars.append(p + bs)
+            cur = b
+        else:
+            bars[-1] = p + bs
+
+    def ema(v, n):
+        k, e = 2.0 / (n + 1), v[0]
+        for x in v[1:]:
+            e = x * k + e * (1 - k)
+        return e
+    ed = ema(bars, 9) - ema(bars, 21) if len(bars) >= 21 else 0.0
+    m60 = [p for t, p in pts if now - t <= 61]
+    mv60 = m60[-1] - m60[0] if len(m60) >= 2 else 0.0
+    s1m = sg * math.sqrt(60)
+    bk, imb = S.get("book"), None
+    if bk and bk.get("imb") is not None and now - bk.get("t", 0) < 10:
+        imb = (2 * bk["imb"] - 1) * sgn
+    sig = {"cushion": sgn * (px - op) >= C15_CUSHION, "trend": sgn * ed > 0,
+           "book": imb is not None and imb >= C15_BOOK_MIN, "momentum": sgn * mv60 > -C15_REVERSAL * s1m}
+    l5 = [p + bs for t, p in pts if now - t <= 300]
+    s5 = l5[::5]
+    crosses = sum(1 for a, b in zip(s5, s5[1:]) if (a - op) * (b - op) < 0)
+    s15 = l5[::15]
+    jump = max((abs(b - a) for a, b in zip(s15, s15[1:])), default=0) / (sg * math.sqrt(15))
+    sbps = s1m / px * 1e4
+    gates = {"crosses": crosses <= C15_MAX_CROSSES, "jump": jump <= C15_MAX_JUMP, "vol": sbps <= C15_MAX_SIG_BPS}
+    return {"data": True, "n": sum(sig.values()), "sig": sig, "gates": gates, "gates_ok": all(gates.values()),
+            "crosses": crosses, "jump": round(jump, 2), "vol_bps": round(sbps, 2), "ema": round(ed, 2), "imb": None if imb is None else round(imb, 3)}
+
+
 def lag_step(now):
     """Spot breaks a micro-level (its 15-second high or low, or the price to beat) and the market's odds haven't caught up."""
     ws, op = S["win"], S["open"]
@@ -678,13 +731,20 @@ def lag_step(now):
             out = "timed out"   # quick flip didn't fill: sell at the market, don't hold a cheap scalp to the end
         elif a["ws"] != ws or ws + WINDOW - now <= 1:
             out = "held to end"
+        elif CHK15 and not a.get("risky") and side_bid is not None and side_bid >= a["ask"] + 0.02 and op is not None:
+            # 15M AI rule for 15m scalps: only hold for the big target while the model still backs it; otherwise take the profit
+            fu, tl = fair_up(px, now), ws + WINDOW - now
+            if fu is not None:
+                ps = fu if a["side"] == "UP" else 1 - fu
+                if ps < 0.5 or (tl <= C15_MAX_TAU and (ps < C15_MIN_P or check15(a["side"], now, px, op)["n"] < C15_MIN_SIGNALS)):
+                    out = "took profit"
         if out:
             a.update(outcome=out, end_t=now, bid_end=side_bid)
             LAG["n"] += 1
             LAG["hit"] += out == "target hit"
             if out == "target hit":
                 won = True
-            elif out == "timed out":
+            elif out in ("timed out", "took profit"):
                 won = side_bid > a["ask"]
             elif side_bid is not None:
                 won = side_bid >= 0.5
@@ -769,6 +829,9 @@ def lag_view(now):
                     level=a["level"], move=a["move"], fair=a["fair"], ask=a["ask"], pay=a["pay_up_to"], target=a["target"],
                     mkt_move=a["mkt_move"], fair_move=a["fair_move"])
     if d and now - d["end_t"] < 20:
+        if d["outcome"] == "took profit":   # HLP Orders sells on "target hit"; the page shows it as an early profit-take
+            return dict(st, live=False, side=d["side"], outcome="target hit", early=True, target=d.get("bid_end") or d["target"], big_target=d["target"],
+                        end_t=d["end_t"], risky=False, bid_end=d.get("bid_end"))
         return dict(st, live=False, side=d["side"], outcome=d["outcome"], target=d["target"], end_t=d["end_t"], risky=d.get("risky", False), bid_end=d.get("bid_end"))
     return st
 
@@ -1208,9 +1271,17 @@ def _compute(now):
         zr = (px - op) / (sgz * math.sqrt(max(tau, 1))) if sgz and px is not None and op is not None else 0
         zr = zr if side == "UP" else -zr
         out["value_z"] = round(zr, 2)
-        if (zr >= VALUE_MIN_Z and tau <= VALUE_MAX_TAU and not gates and ask is not None and VALUE_LO <= ask <= VALUE_HI and tau >= VALUE_MIN_TAU and pc_ - ask >= VALUE_EDGE
-                and not (VALUE_PR_MIN is not None and prs is not None and prs <= VALUE_PR_MIN)
-                and not chop and not cost_block and not skv):
+        base_ok = (not gates and ask is not None and VALUE_LO <= ask <= VALUE_HI and not chop and not cost_block and not skv
+                   and not (VALUE_PR_MIN is not None and prs is not None and prs <= VALUE_PR_MIN))
+        c15_ok = True
+        if CHK15:
+            ck = check15(side, now, px, op)
+            c15_ok = bool(ck["data"] and C15_MIN_TAU <= tau <= C15_MAX_TAU and sure >= C15_MIN_P and ck["n"] >= C15_MIN_SIGNALS and ck["gates_ok"])
+            out["chk15"] = dict(ck, ok=c15_ok, p=round(sure, 3), tau_ok=C15_MIN_TAU <= tau <= C15_MAX_TAU)
+            vok = base_ok and c15_ok and ask is not None and sure - ask - rate * ask * (1 - ask) >= C15_EDGE
+        else:
+            vok = base_ok and zr >= VALUE_MIN_Z and tau <= VALUE_MAX_TAU and tau >= VALUE_MIN_TAU and pc_ - ask >= VALUE_EDGE
+        if vok:
             S.setdefault("vstart", {})
             S["vstart"] = {vk: S["vstart"].get(vk, now)}
         else:
@@ -1224,6 +1295,8 @@ def _compute(now):
             if (shrunk - ask - rate * ask * (1 - ask) >= 0.05 and steady_secs(side, now, EARLY_MIN_P) >= EARLY_STEADY
                     and prs is not None and prs >= PR_EARLY and not up_block and not st_block and not td_block and not chop and not cost_block and not sk):
                 kind = "early"
+        if CHK15 and kind in ("sure", "early") and not c15_ok:   # 15m: every call follows the 15M AI rules
+            kind = None
         out["cand_kind"] = kind
         out["cand_ok"] = kind is not None
         call = S["call"] if S["call"] and S["call"]["ws"] == ws else None
@@ -1326,6 +1399,25 @@ def held_by(out, gates, chop, cost_block, cst, sk, sk_why, td_block, st_block, u
     v = out.get("value") or {}
     if v.get("steady"):
         return "value entry: edge held %d of %ds" % (v["steady"], VALUE_STEADY)
+    c = out.get("chk15")
+    if c and not c.get("ok"):
+        names = {"cushion": "cushion", "trend": "trend", "book": "order book", "momentum": "momentum"}
+        if not c.get("data"):
+            return "warming up"
+        if tau > C15_MAX_TAU:
+            return "15m rule: calls wait until 4:00 left"
+        if tau < C15_MIN_TAU:
+            return "15m rule: too late (under 1:05 left)"
+        if sure < C15_MIN_P:
+            return "15m rule: under 78% sure"
+        if not c["gates"].get("crosses", True):
+            return "15m rule: BTC keeps crossing the price to beat"
+        if not c["gates"].get("jump", True):
+            return "15m rule: a sudden jump, waiting it out"
+        if not c["gates"].get("vol", True):
+            return "15m rule: too volatile"
+        if c["n"] < C15_MIN_SIGNALS:
+            return "15m rule: only %d of 4 signals agree (missing %s)" % (c["n"], ", ".join(names[k] for k, ok in c["sig"].items() if not ok))
     if sure < EARLY_MIN_P and (v.get("edge") is None or v["edge"] < VALUE_EDGE):
         return "no edge over the price yet"
     if sure < EARLY_MIN_P and tau > VALUE_MAX_TAU and (v.get("edge") or 0) >= VALUE_EDGE:
@@ -3461,11 +3553,11 @@ else{f.style.width="0";v.textContent="–";v.className="pv c"}}
 if(cur!==115){const L=s.lag||{},card=$("sc-"+cur);
 q("lagstat").innerHTML=(L.practice?"<b>Practice</b>: these quick scalps are tracked but not called. ":"")+"<b>Quick scalps</b>: "+(L.n?L.n+" so far, sell target reached in "+L.hit+" ("+Math.round(100*L.hit/L.n)+"%).":"none yet.")+" A quick scalp fires when spot breaks its 15-second high or low, or crosses the price to beat, and Polymarket's odds haven't caught up.";
 if(L.live||L.outcome){card.hidden=false;const sideTxt=L.side==="UP"?"▲ Buy Up":"▼ Buy Down";
-$("scd-"+cur).innerHTML=L.live?sideTxt+(L.risky?' <span class="rk">Riskier · quick flip</span>':""):(L.outcome==="target hit"?"Target hit: sell":L.outcome==="timed out"?"Time's up: sell":"Window over");card.dataset.s=L.live?(L.side==="UP"?"up":"dn"):"done";
+$("scd-"+cur).innerHTML=L.live?sideTxt+(L.risky?' <span class="rk">Riskier · quick flip</span>':""):(L.early?"Take profit: sell":L.outcome==="target hit"?"Target hit: sell":L.outcome==="timed out"?"Time's up: sell":"Window over");card.dataset.s=L.live?(L.side==="UP"?"up":"dn"):"done";
 $("scc-"+cur).textContent=L.live?(L.buy?"Buy now":L.risky?"Flip if in":"Hold if in"):"";
 $("scb-"+cur).textContent=L.live?c(L.pay):"–";$("scs-"+cur).textContent=c(L.target);
 const sd=s.sides&&s.sides[L.side];$("scp-"+cur).textContent=sd?c(sd.ask):"–";
-$("scx-"+cur).textContent=L.live?(L.risky?"Quick flip: sell at "+c(L.target)+", or sell at the market"+(L.flip_left!=null?" in "+L.flip_left+"s":" soon")+". Don't hold it.":"Hold until "+c(L.target)+" or the window ends."):L.outcome==="target hit"?"Target "+c(L.target)+" reached. Take the profit.":L.outcome==="timed out"?"The flip didn't reach "+c(L.target)+" in time. Sell now at the market"+(L.bid_end!=null?" (about "+c(L.bid_end)+")":"")+".":"The window ended and the scalp settled.";
+$("scx-"+cur).textContent=L.live?(L.risky?"Quick flip: sell at "+c(L.target)+", or sell at the market"+(L.flip_left!=null?" in "+L.flip_left+"s":" soon")+". Don't hold it.":"Hold until "+c(L.target)+" or the window ends."):L.early?"The odds turned before "+c(L.big_target)+", so lock in the profit at "+c(L.target)+" now.":L.outcome==="target hit"?"Target "+c(L.target)+" reached. Take the profit.":L.outcome==="timed out"?"The flip didn't reach "+c(L.target)+" in time. Sell now at the market"+(L.bid_end!=null?" (about "+c(L.bid_end)+")":"")+".":"The window ended and the scalp settled.";
 if(!L.live&&(L.outcome==="target hit"||L.outcome==="timed out")&&ST[cur].lagx!==L.end_t){if(ST[cur].lagx!==undefined)chime("exit");ST[cur].lagx=L.end_t}else if(ST[cur].lagx===undefined)ST[cur].lagx=L.end_t||0;
 if(L.live&&L.age<=1&&ST[cur].lagk!==s.ws+L.side+Math.floor(Date.now()/20000)){ST[cur].lagk=s.ws+L.side+Math.floor(Date.now()/20000);chime("lag")}}
 else card.hidden=true;
