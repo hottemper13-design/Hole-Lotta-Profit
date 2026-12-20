@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v135"
+VERSION = "v136"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -595,6 +595,8 @@ LAG_FAIR_MOVE = 0.06   # the spot break must move fair odds by at least this muc
 LAG_LIFE = 30          # seconds a lag signal stays open
 FLIP_GAIN = 0.07       # "Riskier" scalps (under 45¢) are quick flips: sell 7¢ up...
 FLIP_LIFE = 45         # ...or at the market after this many seconds. Held to the end they were right only 6 of 20 times (Dec 17-19)
+LAG_PRACTICE = MINUTES == 5 and not GOLD   # 5-minute scalps run in practice: still tracked and logged (lags.csv), never shown as a call,
+#   so HLP Orders (which buys when the bot reports a live scalp) doesn't trade them either
 LAG_COOLDOWN = 20      # seconds between lag signals
 FT = deque(maxlen=6000)   # fast spot price, median of the live exchange feeds, about 5 times a second
 LAG = {"active": None, "last_t": 0, "n": 0, "hit": 0, "w": 0, "l": 0}   # w/l: scalps that made or lost money
@@ -758,6 +760,8 @@ def lag_view(now):
     a, d = LAG["active"], LAG.get("done")
     n = LAG["w"] + LAG["l"]
     st = {"n": LAG["n"], "hit": LAG["hit"], "w": LAG["w"], "l": LAG["l"], "pct": (100.0 * LAG["w"] / n) if n else None}
+    if LAG_PRACTICE:   # practice: the record only, no live scalp for the page or HLP Orders to act on
+        return dict(st, practice=True)
     if a:
         an = a.get("ask_now")
         return dict(st, live=True, side=a["side"], age=round(now - a["t"]), flip_left=max(0, round(FLIP_LIFE - (now - a["t"]))) if a.get("risky") else None, what=a["what"], risky=a.get("risky", False),
@@ -1497,7 +1501,7 @@ def gh_raw(sha, path):
 def busy_now():
     """True while a call or scalp is live on any market, so an update never restarts the bot mid-trade."""
     c = S.get("call")
-    if (c and c.get("status") == "active") or LAG.get("active"):
+    if (c and c.get("status") == "active") or (LAG.get("active") and not LAG_PRACTICE):
         return True
     for port in (CHILD_PORT, GOLD_PORT):
         if not port:
@@ -3427,7 +3431,7 @@ const WL=s.wl||300,has=s.p_up!=null,st=s.state||"wait";
 q("h1").firstChild.nodeValue=(cur===115?"Gold ":"")+(s.minutes||cur)+" min";q("cs").textContent=CH==="tv"?(cur===115?(s.gold_src==="oanda"?"OANDA 3m":"PAXG 3m"):cur===5?"1m":"3m")+" candles":TFM[cur]+"s candles";
 if(s.ws)q("winlbl").textContent=tm(s.ws)+" to "+tm(s.ws+WL);
 const rc=s.record||{w:0,l:0,pct:null,cur:0,best:0};q("rec").textContent=s.practice?"Practice":rc.w+"–"+rc.l;q("pct").textContent=s.practice?rc.w+"–"+rc.l:rc.pct==null?"":rc.pct.toFixed(1)+"%";
-{const L=s.lag||{};q("srecbox").hidden=s.asset==="gold"||L.w==null;q("srec").textContent=(L.w||0)+"–"+(L.l||0);q("spct").textContent=L.pct==null?"":L.pct.toFixed(0)+"%"}
+{const L=s.lag||{};q("srecbox").hidden=s.asset==="gold"||L.w==null;q("srec").textContent=L.practice?"Practice":(L.w||0)+"–"+(L.l||0);q("spct").textContent=L.practice?(L.w||0)+"–"+(L.l||0):L.pct==null?"":L.pct.toFixed(0)+"%";q("srecbox").title=L.practice?"Quick scalps are in practice here: tracked, not called":"Quick scalps: a win is a sell above the price you paid"}
 q("strk").textContent=rc.w+rc.l?"streak "+rc.cur+", best "+rc.best:"no calls settled yet";q("strk").parentNode.title="Calls: "+(rc.w+rc.l?"current streak "+rc.cur+", best "+rc.best:"no calls settled yet");
 q("op").textContent=usd(s.open);q("opsrc").textContent=s.src?SRC[s.src]||"":"";q("px").textContent=usd(s.price);
 const hasGap=s.price!=null&&s.open!=null,d=hasGap?s.price-s.open:0,gp=q("gap");
@@ -3455,7 +3459,7 @@ const n=Math.round(x*100);v.textContent=(n>0?"+":n<0?"−":"")+Math.abs(n)+(Math
 q("pbar").setAttribute("aria-label","Spot pressure "+n+" out of 100, "+(n>0?"buyers":"sellers")+" ahead")}
 else{f.style.width="0";v.textContent="–";v.className="pv c"}}
 if(cur!==115){const L=s.lag||{},card=$("sc-"+cur);
-q("lagstat").innerHTML="<b>Quick scalps</b>: "+(L.n?L.n+" so far, sell target reached in "+L.hit+" ("+Math.round(100*L.hit/L.n)+"%).":"none yet.")+" A quick scalp fires when spot breaks its 15-second high or low, or crosses the price to beat, and Polymarket's odds haven't caught up.";
+q("lagstat").innerHTML=(L.practice?"<b>Practice</b>: these quick scalps are tracked but not called. ":"")+"<b>Quick scalps</b>: "+(L.n?L.n+" so far, sell target reached in "+L.hit+" ("+Math.round(100*L.hit/L.n)+"%).":"none yet.")+" A quick scalp fires when spot breaks its 15-second high or low, or crosses the price to beat, and Polymarket's odds haven't caught up.";
 if(L.live||L.outcome){card.hidden=false;const sideTxt=L.side==="UP"?"▲ Buy Up":"▼ Buy Down";
 $("scd-"+cur).innerHTML=L.live?sideTxt+(L.risky?' <span class="rk">Riskier · quick flip</span>':""):(L.outcome==="target hit"?"Target hit: sell":L.outcome==="timed out"?"Time's up: sell":"Window over");card.dataset.s=L.live?(L.side==="UP"?"up":"dn"):"done";
 $("scc-"+cur).textContent=L.live?(L.buy?"Buy now":L.risky?"Flip if in":"Hold if in"):"";
