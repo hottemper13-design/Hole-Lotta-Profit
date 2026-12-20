@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v133"
+VERSION = "v134"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -2590,6 +2590,15 @@ box-shadow:0 5px 0 rgba(0,0,0,.35);pointer-events:none;opacity:0;transform:trans
 
 .panels{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:16px}
 @media(min-width:1100px){main:not(.one) .panels{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+/* a practice market (not live) shrinks to a slim bar under the live one */
+main .panels.hasmini{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) auto}
+.panel.mini{order:2;padding-top:8px!important;padding-bottom:8px!important;border-style:dashed}
+.panel.mini>:not(.ph){display:none!important}
+.panel.mini .ph{margin:0}
+.panel.mini .ph h2::after{content:"Practice, hidden";margin-left:10px;font:700 12px/1 var(--body);color:var(--mute);vertical-align:middle}
+.minb{font:700 12px/1 var(--body);color:var(--ink);background:transparent;border:2px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer;margin-left:auto}
+.minb:hover{border-color:var(--ink)}.minb:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.panel.mini .minb{border-color:#ff8fb1;color:#ff8fb1}
 .panel{display:flex;flex-direction:column;background:var(--panel);border:2px solid var(--line);border-radius:var(--r);padding:14px 16px 16px;transition:border-color .35s}
 .panel[hidden]{display:none}
 .panel[data-call=up]{border-color:var(--up)}.panel[data-call=dn]{border-color:var(--dn)}.panel[data-call=out]{border-color:var(--amber)}
@@ -2929,7 +2938,7 @@ main{height:100vh;display:flex;flex-direction:column;padding-bottom:10px}
 
 <template id="tpl"><section class="panel" id="panel-@" aria-label="@-minute market"><svg class="lights" aria-hidden="true"><rect class="lb"/><rect class="la"/></svg>
 <div class="ph"><h2 id="h1-@">5 min<small id="winlbl-@" hidden></small></h2><span class="cs" id="cs-@" hidden></span>
-<div class="rec"><span>Calls</span><b class="wl c" id="rec-@">0–0</b><b class="pct c" id="pct-@"></b><span id="strk-@" hidden></span></div><div class="rec rs" id="srecbox-@" title="Quick scalps: a win is a sell above the price you paid"><span>Scalps</span><b class="wl" id="srec-@">0–0</b><b class="pct" id="spct-@"></b></div></div>
+<div class="rec"><span>Calls</span><b class="wl c" id="rec-@">0–0</b><b class="pct c" id="pct-@"></b><span id="strk-@" hidden></span></div><button type="button" class="minb" id="minb-@" hidden aria-expanded="true" aria-controls="panel-@">Hide</button><div class="rec rs" id="srecbox-@" title="Quick scalps: a win is a sell above the price you paid"><span>Scalps</span><b class="wl" id="srec-@">0–0</b><b class="pct" id="spct-@"></b></div></div>
 
 <div class="facts">
 <div class="f1"><div class="k">Price to beat <span id="opsrc-@"></span></div><div class="ptb c" id="op-@">–</div></div>
@@ -3399,7 +3408,15 @@ ps.forEach(p=>{const li=document.createElement("li"),tg=document.createElement("
 tg.className="tag "+p.bias;tg.textContent=p.bias==="bull"?"Bullish":p.bias==="bear"?"Bearish":"Neutral";
 nm.textContent=p.name;ag.className="ago";ag.textContent=p.ago+"s ago";d.className="d";d.textContent=p.desc;li.append(tg,nm,ag,d);ul.appendChild(li)})}
 
-function render(s){
+// Practice markets (not live) fold away unless you open them; your choice is remembered per market
+function applyMini(m,s){const P=document.getElementById("panel-"+m),b=document.getElementById("minb-"+m);if(!P||!b)return false;
+ const can=!!(s&&s.practice)&&shown().length>1,mn=can&&store("btc5open"+m)!=="1",was=P.classList.contains("mini");
+ P.classList.toggle("mini",mn);b.hidden=!can;b.textContent=mn?"Show":"Hide";b.setAttribute("aria-expanded",String(!mn));
+ const pn=P.parentElement,had=pn.classList.contains("hasmini");pn.classList.toggle("hasmini",!!pn.querySelector(".panel.mini"));
+ if(was!==mn||had!==pn.classList.contains("hasmini"))setTimeout(()=>window.dispatchEvent(new Event("resize")),30);return mn}
+document.addEventListener("click",e=>{const b=e.target.closest(".minb");if(!b)return;const m=+b.id.split("-")[1];
+ store("btc5open"+m,document.getElementById("panel-"+m).classList.contains("mini")?"1":"0");applyMini(m,ST[m].s)});
+function render(s){const MUTED=applyMini(cur,s);
 const WL=s.wl||300,has=s.p_up!=null,st=s.state||"wait";
 q("h1").firstChild.nodeValue=(cur===115?"Gold ":"")+(s.minutes||cur)+" min";q("cs").textContent=CH==="tv"?(cur===115?(s.gold_src==="oanda"?"OANDA 3m":"PAXG 3m"):cur===5?"1m":"3m")+" candles":TFM[cur]+"s candles";
 if(s.ws)q("winlbl").textContent=tm(s.ws)+" to "+tm(s.ws+WL);
@@ -3465,8 +3482,8 @@ if(has)for(const [k,n] of [["UP","u"],["DOWN","d"]]){const r=s.sides[k];q(n+"1")
 const e=q(n+"3");e.textContent=r.ev==null?"–":(r.ev>=0?"+":"−")+Math.abs(r.ev*100).toFixed(1)+"¢";e.className="num "+(r.ev==null?"":r.ev>=0?"pos":"neg");q(n+"4").textContent=c(r.maxp)}
 const cside=st==="call"?s.side:null;q("cu").classList.toggle("pick",cside==="UP");q("cd").classList.toggle("pick",cside==="DOWN");
 renderPats(s);renderBook(s);
-if(st==="call"||st==="out"){const key=s.ws+":"+st+":"+(s.side||"");if(key!==ST[cur].last){ST[cur].last=key;const win=st==="out"&&s.exit==="target";if(win)ST[cur].winws=s.ws;if(win)celebrate(s.target_px&&s.entry?"Sold at "+c(s.target_px)+", +"+Math.round((s.target_px-s.entry)*100)+"¢ a share":"Target hit");else chime(st==="call"?(s.side==="UP"?"up":"dn"):"exit")}}
-{const R=s.last_result;if(R&&R.won&&ST[cur].seenres!==R.ws){if(ST[cur].seenres!==undefined&&ST[cur].winws!==R.ws)celebrate(R.pnl!=null?"+"+Math.round(R.pnl*100)+"¢ a share after fees":"");ST[cur].winws=R.ws}if(R)ST[cur].seenres=R.ws;else if(ST[cur].seenres===undefined)ST[cur].seenres=null}
+if(st==="call"||st==="out"){const key=s.ws+":"+st+":"+(s.side||"");if(key!==ST[cur].last){ST[cur].last=key;if(MUTED)return void drawChart(s);const win=st==="out"&&s.exit==="target";if(win)ST[cur].winws=s.ws;if(win)celebrate(s.target_px&&s.entry?"Sold at "+c(s.target_px)+", +"+Math.round((s.target_px-s.entry)*100)+"¢ a share":"Target hit");else chime(st==="call"?(s.side==="UP"?"up":"dn"):"exit")}}
+{const R=s.last_result;if(R&&R.won&&ST[cur].seenres!==R.ws){if(ST[cur].seenres!==undefined&&ST[cur].winws!==R.ws&&!MUTED)celebrate(R.pnl!=null?"+"+Math.round(R.pnl*100)+"¢ a share after fees":"");ST[cur].winws=R.ws}if(R)ST[cur].seenres=R.ws;else if(ST[cur].seenres===undefined)ST[cur].seenres=null}
 drawChart(s);if(CH==="tv"){mountTV(cur);drawLW(cur,s)}}
 
 function label(s){const st=s.state||"wait";if(s.lag&&s.lag.live)return "⚡Scalp "+(s.lag.side==="UP"?"Up":"Down");return s.p_up==null?"…":st==="call"?(s.side==="UP"?"Buy Up":"Buy Down"):st==="out"?"Sell":st==="chop"?"No trade":"Calculating"}
