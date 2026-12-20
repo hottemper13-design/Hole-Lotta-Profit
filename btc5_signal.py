@@ -4,7 +4,7 @@
 Run:  python3 btc5_signal.py      then open  http://localhost:8777
 Needs Python 3.8+, no extra packages.
 """
-import base64, csv, json, math, os, shutil, socket, ssl, struct, sys, statistics, threading, time, urllib.error, urllib.request
+import base64, csv, json, math, os, re, shutil, socket, ssl, struct, sys, statistics, threading, time, urllib.error, urllib.request
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from collections import deque
@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v132"
+VERSION = "v133"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -1468,6 +1468,26 @@ def gh_get(path, etag=False):
         raise
 
 
+def gh_head():
+    """The newest commit on main, read straight from GitHub's git server: no cache and no hourly limit,
+    so the Update button sees a new version the moment it's published."""
+    req = urllib.request.Request("https://github.com/%s.git/info/refs?service=git-upload-pack" % GH_REPO,
+                                 headers={"User-Agent": "HoleLottaProfit-updater", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        m = re.search(rb"([0-9a-f]{40}) refs/heads/main", r.read())
+    if not m:
+        raise RuntimeError("couldn't find the main branch")
+    return m.group(1).decode()
+
+
+def gh_raw(sha, path):
+    """A file exactly as it is in commit sha (a pinned address, so it's never an old cached copy)."""
+    req = urllib.request.Request("https://raw.githubusercontent.com/%s/%s/%s" % (GH_REPO, sha, path),
+                                 headers={"User-Agent": "HoleLottaProfit-updater"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read()
+
+
 def busy_now():
     """True while a call or scalp is live on any market, so an update never restarts the bot mid-trade."""
     c = S.get("call")
@@ -1486,12 +1506,12 @@ def busy_now():
     return False
 
 
-def gh_fetch(v):
+def gh_fetch(v, sha=None):
     """Download version v from GitHub into the bot's folder, check it, and return its path."""
     path = os.path.join(HERE, "btc5_signal_github.py")
     if GH.get("pending") == v and os.path.exists(path):
         return path
-    data = gh_get("btc5_signal.py")
+    data = gh_raw(sha, "btc5_signal.py") if sha else gh_get("btc5_signal.py")
     txt = data.decode("utf-8")
     if ('VERSION = "%s"' % v) not in txt or _PAGE_MARK not in txt:
         raise RuntimeError("downloaded file doesn't match version.txt (%s)" % v)
@@ -1525,8 +1545,14 @@ def gh_loop():
 
 def gh_update_now():
     """The Update button: get the newest version from GitHub and install it right away."""
+    sha = None
     try:
-        v = gh_get("version.txt").decode("utf-8", "ignore").strip()
+        try:   # force a fresh check: newest commit first, then its files (never a cached copy)
+            sha = gh_head()
+            v = gh_raw(sha, "version.txt").decode("utf-8", "ignore").strip()
+        except Exception:
+            sha = None
+            v = gh_get("version.txt").decode("utf-8", "ignore").strip()
         GH.update(remote=v, checked=time.time(), err=None)
     except Exception as e:
         return {"github": False, "why": "Couldn't reach GitHub (%s)." % str(e)[:120]}
@@ -1534,7 +1560,9 @@ def gh_update_now():
         GH["state"] = "up to date"
         return {"github": True, "current": VERSION, "found": VERSION, "why": "You're up to date."}
     try:
-        path = gh_fetch(v)
+        if GH.get("pending") != v:
+            GH.pop("pending", None)
+        path = gh_fetch(v, sha)
         GH["state"] = "installing"
         install_update(path)
         try:
