@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v134"
+VERSION = "v135"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -56,6 +56,8 @@ VALUE_EDGE = 0.12 if (MINUTES == 15 and not GOLD) else 0.10   # (15-minute: 12 p
 # value entry: buy when the model's (calibrated) chance beats the price by at least 10 points...
 VALUE_STEADY = 5       # ...for this many seconds in a row (was 10: too slow, the price often ran before you could buy)...
 VALUE_LO, VALUE_HI = 0.30, 0.85   # ...with the price in this range...
+VALUE_PR_MIN = -0.3 if (MINUTES == 15 and not GOLD) else None   # 15-minute: no value call while spot pressure is this strongly against it
+#   (Dec 18-20: those calls were right 31% of the time, 16 calls, -$5.73 held to the end; with pressure above it, 71% and +$4.46)
 VALUE_MIN_Z = 0.35     # ...and BTC at least this many "expected moves" past the price to beat on the called side. Calls closer than that
                        # were coin flips: 3 wins, 5 losses, -32¢ total (Dec 18-19), while every call further away made money
 VALUE_MAX_TAU = 180 if MINUTES == 5 else 9999   # 5m: no value calls with more than 3:00 left. On live prices (Dec 19) calls with over 3:00 left
@@ -1203,6 +1205,7 @@ def _compute(now):
         zr = zr if side == "UP" else -zr
         out["value_z"] = round(zr, 2)
         if (zr >= VALUE_MIN_Z and tau <= VALUE_MAX_TAU and not gates and ask is not None and VALUE_LO <= ask <= VALUE_HI and tau >= VALUE_MIN_TAU and pc_ - ask >= VALUE_EDGE
+                and not (VALUE_PR_MIN is not None and prs is not None and prs <= VALUE_PR_MIN)
                 and not chop and not cost_block and not skv):
             S.setdefault("vstart", {})
             S["vstart"] = {vk: S["vstart"].get(vk, now)}
@@ -1325,6 +1328,9 @@ def held_by(out, gates, chop, cost_block, cst, sk, sk_why, td_block, st_block, u
         return "too early: value calls wait until %s left" % mmss_s(VALUE_MAX_TAU)
     if sure < EARLY_MIN_P and out.get("value_z", 9) < VALUE_MIN_Z:
         return "too close to the price to beat: coin flip"
+    if (sure < EARLY_MIN_P and VALUE_PR_MIN is not None and out.get("pr_side") is not None and out["pr_side"] <= VALUE_PR_MIN
+            and (v.get("edge") or 0) >= VALUE_EDGE):
+        return "spot pressure is strongly against it"
     if sk:
         for k, v in (("down", "Polymarket is down"), ("two-sided", "no market quote"), ("spread", "spread over 3¢"), ("order book", "order book not readable"),
                      ("shares within", "too few shares near the price"), ("spot history", "warming up"), ("too flat", "price too flat"),
