@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v129"
+VERSION = "v130"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -2532,14 +2532,13 @@ box-shadow:0 5px 0 rgba(0,0,0,.35);pointer-events:none;opacity:0;transform:trans
 .quip::after{content:"";position:absolute;bottom:-9px;left:var(--tx,50%);width:16px;height:16px;background:#fff7f0;transform:translateX(-50%) rotate(45deg);border-radius:3px}
 .upd.pend{background:var(--amber);color:#2a1410}
 /* HLP Orders (the order app, port 8790) in a panel down the right side: the same page as on the phone */
-.orders{position:fixed;top:12px;right:12px;bottom:12px;width:min(430px,calc(100vw - 24px));z-index:60;display:flex;flex-direction:column;background:#1d1428;border:3px solid #fffaf4;border-radius:22px;box-shadow:0 18px 50px rgba(0,0,0,.55);overflow:hidden}
+.orders{position:fixed;top:12px;right:12px;bottom:12px;width:min(430px,calc(100vw - 24px));z-index:60;display:flex;flex-direction:column;background:var(--stage);border:3px solid #fffaf4;border-radius:24px;box-shadow:0 0 0 4px rgba(0,0,0,.25),0 18px 50px rgba(0,0,0,.55);overflow:hidden}
 .orders[hidden]{display:none}
 @media (min-width:1600px){body.ordopen main{max-width:none;margin:0 466px 0 24px}body.ordopen .rail{display:none}}
-.ordhead{display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;background:rgba(255,255,255,.06);border-bottom:1px solid rgba(255,255,255,.12)}
-.ordhead b{font:700 18px/1 Fredoka,var(--body)}.ordnote{font:700 11px/1 var(--body);color:var(--mute)}
-.ordx{all:unset;cursor:pointer;margin-left:auto;font:800 16px/1 var(--body);padding:6px 9px;border-radius:999px;color:var(--ink)}.ordx:hover,.ordx:focus-visible{background:rgba(255,255,255,.12)}
-.ordbody{position:relative;flex:1;min-height:0}.ordbody iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#1d1428}
-.ordoff{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:30px;text-align:center;font:600 15px/1.4 var(--body);color:var(--ink);background:#1d1428}.ordoff[hidden]{display:none}
+.ordx{all:unset;position:absolute;top:8px;right:8px;z-index:2;width:30px;height:30px;display:grid;place-items:center;cursor:pointer;font:800 14px/1 var(--body);color:#fff1e8;background:rgba(43,27,23,.85);border:2px solid #fffaf4;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+.ordx:hover{background:#ff8fb1;color:#2a1410;border-color:#ff8fb1}.ordx:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.ordbody{position:relative;flex:1;min-height:0}.ordbody iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--stage)}
+.ordoff{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:30px;text-align:center;font:600 15px/1.4 var(--body);color:var(--ink);background:var(--stage)}.ordoff[hidden]{display:none}
 .upd.ord[aria-expanded=true]{background:#ff8fb1;color:#2a1410;border-color:#ff8fb1}
 .upd{font:700 12px/1 var(--body);color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:6px 11px;cursor:pointer;white-space:nowrap;flex:none}
 .upd:hover{border-color:#ff8fb1}.upd:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.upd:disabled{opacity:.7;cursor:default}
@@ -2971,8 +2970,7 @@ main{height:100vh;display:flex;flex-direction:column;padding-bottom:10px}
 </section></template>
 
 <button type="button" class="snd" id="sndon" hidden>🔈 Click to turn on sounds and radio</button>
-</main><aside class="orders" id="orders" hidden aria-label="HLP Orders"><div class="ordhead"><b>HLP Orders</b><span class="ordnote" id="ordnote"></span><button type="button" class="ordx" id="ordx" aria-label="Close HLP Orders">✕</button></div>
-<div class="ordbody"><iframe id="ordframe" title="HLP Orders" referrerpolicy="no-referrer"></iframe><div class="ordoff" id="ordoff" hidden><p><b>HLP Orders isn't running.</b></p><p>Start it with <b>Start HLP Orders</b> in your bot folder, and it will show up here.</p><button type="button" class="upd" id="ordretry">Try again</button></div></div></aside>
+</main><aside class="orders" id="orders" hidden aria-label="HLP Orders"><button type="button" class="ordx" id="ordx" aria-label="Close HLP Orders" title="Close (Esc)">✕</button><div class="ordbody"><iframe id="ordframe" title="HLP Orders" referrerpolicy="no-referrer"></iframe><div class="ordoff" id="ordoff" hidden><p><b>HLP Orders isn't running.</b></p><p>Start it with <b>Start HLP Orders</b> in your bot folder, and it will show up here.</p><button type="button" class="upd" id="ordretry">Try again</button></div></div></aside>
 <script>
 const $=id=>document.getElementById(id);
 const c=x=>x==null?"–":(x*100).toFixed(x<0.1?1:0)+"¢", pc=x=>x==null?"–":Math.round(x*100)+"%";
@@ -3089,7 +3087,7 @@ $("radio").onclick=e=>{e.stopPropagation();ac();RAD.on=!RAD.on;store("radio",RAD
 $("xmas").setAttribute("aria-pressed",String(RAD.xmas));
 // HLP Orders panel: opens your order app's own page (same PIN, same controls as the phone) beside the dashboard
 {const ORD=location.protocol+"//"+location.hostname+":8790/",pan=$("orders"),fr=$("ordframe"),off=$("ordoff"),btn=$("ordbtn");
- const check=async()=>{try{await fetch(ORD+"manifest.json",{mode:"no-cors",cache:"no-store"});off.hidden=true;if(!fr.src)fr.src=ORD;$("ordnote").textContent=""}catch(e){off.hidden=false;$("ordnote").textContent="not running"}};
+ const check=async()=>{try{await fetch(ORD+"manifest.json",{mode:"no-cors",cache:"no-store"});off.hidden=true;if(!fr.src)fr.src=ORD}catch(e){off.hidden=false}};
  const show=v=>{pan.hidden=!v;document.body.classList.toggle("ordopen",v);window.dispatchEvent(new Event("resize"));btn.setAttribute("aria-expanded",String(v));store("btc5ord",v?"1":"0");if(v)check()};
  btn.onclick=()=>show(pan.hidden);$("ordx").onclick=()=>show(false);$("ordretry").onclick=check;
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!pan.hidden)show(false)});
