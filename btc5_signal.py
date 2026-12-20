@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v124"
+VERSION = "v125"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -1440,16 +1440,27 @@ def restart_self():
 # downloads btc5_signal.py, checks the file is complete and valid Python, waits until no call or scalp is live on any
 # market, then installs it (the old file is kept as btc5_signal_previous.py) and restarts in about 2 seconds.
 GH_REPO = "hottemper13-design/Hole-Lotta-Profit"
-GH_EVERY = 300          # seconds between checks
+GH_EVERY = 15           # seconds between checks: GitHub doesn't count "not changed" answers (HTTP 304) against its hourly limit
 GH = {"state": "starting", "remote": None, "checked": 0, "err": None, "pending": None}
 _PAGE_MARK = "PAGE = r" + '"' * 3   # written this way so this line is never mistaken for the page itself
 
 
-def gh_get(path):
-    req = urllib.request.Request("https://api.github.com/repos/%s/contents/%s?ref=main" % (GH_REPO, path),
-                                 headers={"Accept": "application/vnd.github.raw", "User-Agent": "HoleLottaProfit-updater"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read()
+def gh_get(path, etag=False):
+    """A file from the repo. With etag=True, ask "has it changed since last time?": an unchanged file comes back as None
+    and costs nothing against GitHub's 60-an-hour limit, which is what lets the bot check every 15 seconds."""
+    h = {"Accept": "application/vnd.github.raw", "User-Agent": "HoleLottaProfit-updater"}
+    if etag and GH.get("etag"):
+        h["If-None-Match"] = GH["etag"]
+    req = urllib.request.Request("https://api.github.com/repos/%s/contents/%s?ref=main" % (GH_REPO, path), headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            if etag:
+                GH["etag"] = r.headers.get("ETag")
+            return r.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 304:
+            return None
+        raise
 
 
 def busy_now():
@@ -1471,11 +1482,12 @@ def busy_now():
 
 
 def gh_loop():
-    time.sleep(20)
+    time.sleep(5)
     while True:
         wait = GH_EVERY
         try:
-            v = gh_get("version.txt").decode("utf-8", "ignore").strip()
+            raw = gh_get("version.txt", etag=True)
+            v = raw.decode("utf-8", "ignore").strip() if raw is not None else (GH.get("remote") or "")
             GH.update(remote=v, checked=time.time(), err=None)
             if v.startswith("v") and _vnum(v) > _vnum(VERSION):
                 path = os.path.join(HERE, "btc5_signal_github.py")
