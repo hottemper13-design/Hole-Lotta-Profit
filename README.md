@@ -16,3 +16,7 @@ To publish an update: change `btc5_signal.py` (its `VERSION = "vNN"` line), then
 - `btc5_signal.py` - the bot and its web dashboard (Python standard library only)
 - `version.txt` - the version the running bots should be on
 - `hlp_app.py`, `Build app.py`, `hlp_bot.ico` - the Windows desktop app (pywebview) and its build script
+
+## HLP Orders panel
+
+Click **Orders** in the top bar to show your HLP Orders app (port 8790) down the right side of the dashboard, so you can watch trades on your computer without your phone. HLP Orders must be running (`Start HLP Orders`). Enter your PIN in the panel the first time. Hole Lotta Profit itself still never places orders.
