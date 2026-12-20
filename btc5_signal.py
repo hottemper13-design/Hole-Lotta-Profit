@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v127"
+VERSION = "v128"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -52,7 +52,8 @@ EARLY_MIN_P = 0.75     # ...but only when the model gives it at least this chanc
 EARLY_STEADY = 20      # ...steadily for this many seconds
 EARLY_MIN_TAU = 90     # ...with at least this many seconds left for the price to move
 EARLY_TARGET = 0.78    # sell order for early entries (the 75-80 cent zone)
-VALUE_EDGE = 0.10      # value entry: buy when the model's (calibrated) chance beats the price by at least 10 points...
+VALUE_EDGE = 0.12 if (MINUTES == 15 and not GOLD) else 0.10   # (15-minute: 12 points; at 10 its live-price calls lost $2.17 even after recalibrating)
+# value entry: buy when the model's (calibrated) chance beats the price by at least 10 points...
 VALUE_STEADY = 5       # ...for this many seconds in a row (was 10: too slow, the price often ran before you could buy)...
 VALUE_LO, VALUE_HI = 0.30, 0.85   # ...with the price in this range...
 VALUE_MIN_Z = 0.35     # ...and BTC at least this many "expected moves" past the price to beat on the called side. Calls closer than that
@@ -66,6 +67,10 @@ GOLD_CALLS = True      # (gold is now in practice mode instead, below, so it sti
 PRACTICE_BTC15 = True
 PRACTICE_GOLD = True
 CALIB = ((0.5, 0.5), (0.75, 0.74), (0.85, 0.76), (0.92, 0.83), (0.96, 0.95), (1.0, 0.97))   # model chance -> how often it was right (BTC, Dec 17-18)
+# The 15-minute model gets its own table, from 1,122 of its snapshots (Dec 17-20): it said 80-88% when BTC's side won only 66%
+CALIB15 = ((0.5, 0.5), (0.547, 0.613), (0.73, 0.673), (0.88, 0.68), (0.912, 0.874), (0.96, 0.879), (0.97, 0.976), (1.0, 0.98))
+if MINUTES == 15 and not GOLD:
+    CALIB = CALIB15
 
 
 def calib(p):
