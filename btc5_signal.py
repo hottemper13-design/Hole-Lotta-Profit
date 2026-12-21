@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v139"
+VERSION = "v140"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -52,7 +52,8 @@ EARLY_MIN_P = 0.75     # ...but only when the model gives it at least this chanc
 EARLY_STEADY = 20      # ...steadily for this many seconds
 EARLY_MIN_TAU = 90     # ...with at least this many seconds left for the price to move
 EARLY_TARGET = 0.78    # sell order for early entries (the 75-80 cent zone)
-VALUE_EDGE = 0.12 if (MINUTES == 15 and not GOLD) else 0.10   # (15-minute: 12 points; at 10 its live-price calls lost $2.17 even after recalibrating)
+VALUE_EDGE = 0.12 if (MINUTES == 15 and not GOLD) else (0.15 if not GOLD else 0.10)   # 5m: 15 points (official results: 10-15 point
+#   calls were right 50%, -$3.18 a share held; 15+ point calls 66%, +$3.15)   # (15-minute: 12 points; at 10 its live-price calls lost $2.17 even after recalibrating)
 # value entry: buy when the model's (calibrated) chance beats the price by at least 10 points...
 VALUE_STEADY = 5       # ...for this many seconds in a row (was 10: too slow, the price often ran before you could buy)...
 VALUE_LO, VALUE_HI = 0.30, 0.85   # ...with the price in this range...
@@ -81,7 +82,9 @@ GOLD_CALLS = True      # (gold is now in practice mode instead, below, so it sti
 # page never shows them as calls: no BUY, no sounds, no celebration. Flip to False to turn that market's calls on.
 PRACTICE_BTC15 = True
 PRACTICE_GOLD = True
-CALIB = ((0.5, 0.5), (0.75, 0.74), (0.85, 0.76), (0.92, 0.83), (0.96, 0.95), (1.0, 0.97))   # model chance -> how often it was right (BTC, Dec 17-18)
+# model chance -> how often it was right, on Polymarket's OFFICIAL results (5,101 snapshots, 1,018 windows, Dec 17-21). The old table
+# came from our own close estimate, which was wrong on 7% of windows and made the model look 2-4 points worse than it is.
+CALIB = ((0.5, 0.5), (0.65, 0.641), (0.751, 0.752), (0.824, 0.776), (0.875, 0.825), (0.926, 0.884), (0.969, 0.981), (1.0, 0.99))
 # The 15-minute model gets its own table, from 1,122 of its snapshots (Dec 17-20): it said 80-88% when BTC's side won only 66%
 CALIB15 = ((0.5, 0.5), (0.547, 0.613), (0.73, 0.673), (0.88, 0.68), (0.912, 0.874), (0.96, 0.879), (0.97, 0.976), (1.0, 0.98))
 if MINUTES == 15 and not GOLD:
