@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v137"
+VERSION = "v138"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -67,6 +67,8 @@ C15_MIN_SIGNALS = 3                  # 3 of 4 signals: cushion, trend, order boo
 C15_CUSHION = 35.0                   # signal: BTC at least $35 past the price to beat on the called side
 C15_BOOK_MIN = -0.25                 # signal: the market's order book not leaning against the call by more than this
 C15_REVERSAL = 0.6                   # signal: BTC hasn't reversed more than 0.6 of a normal minute's move in the last minute
+C15_SIG_FLOOR_BPS = 2.0              # its volatility: spread of 15-second moves over the last 10 minutes, scaled to a minute, at least 2 bps
+C15_EXIT_P, C15_EXIT_OVER = 0.60, 0.03   # its exits for a call: sell if its chance drops under 60%, or the bid gets 3¢+ above its chance
 C15_MAX_CROSSES, C15_MAX_JUMP, C15_MAX_SIG_BPS = 4, 4.0, 12.0   # safety: <=4 crosses of the price to beat in 5 min, no 15-second jump
 #   over 4 normal moves, 1-minute volatility under 12 basis points
 VALUE_MIN_Z = 0.35     # ...and BTC at least this many "expected moves" past the price to beat on the called side. Calls closer than that
@@ -661,11 +663,33 @@ def mid_at(t0):
     return best
 
 
+def sigma15(now):
+    """15M AI's 1-minute volatility in dollars: std of 15-second price moves over the last 10 minutes x2, floored at 2 bps."""
+    pts = [p for t, p in list(prices) if now - t <= 600]
+    if len(pts) < 300:
+        return None
+    s15 = pts[::15]
+    if len(s15) < 6:
+        return None
+    sd = statistics.pstdev([b - a for a, b in zip(s15, s15[1:])]) * 2
+    return max(sd, C15_SIG_FLOOR_BPS * pts[-1] / 1e4)
+
+
+def prob15(side, now, px, op, tau):
+    """15M AI's chance that `side` wins: the gap to the price to beat over (1-minute volatility x sqrt(minutes left))."""
+    s1 = sigma15(now)
+    if s1 is None or px is None or op is None or tau is None:
+        return None
+    z = (px - op) / (s1 * math.sqrt(max(tau, 1) / 60.0))
+    pu = 0.5 * (1 + math.erf(z / math.sqrt(2)))
+    return pu if side == "UP" else 1 - pu
+
+
 def check15(side, now, px, op):
     """The 15M AI checks for one side: its 4 signals (cushion, 9/21 EMA trend on 15-second bars, order book, momentum) and safety gates."""
-    sg = sigma_per_sec()
+    s1m = sigma15(now)
     pts = [(t, p) for t, p in list(prices) if now - t <= 960]
-    if sg is None or px is None or op is None or len(pts) < 300:
+    if s1m is None or px is None or op is None or len(pts) < 300:
         return {"data": False, "n": 0, "sig": {}, "gates": {}, "gates_ok": False}
     sgn = 1 if side == "UP" else -1
     bs = S.get("basis", 0.0) if S["us"] else 0.0
@@ -686,7 +710,6 @@ def check15(side, now, px, op):
     ed = ema(bars, 9) - ema(bars, 21) if len(bars) >= 21 else 0.0
     m60 = [p for t, p in pts if now - t <= 61]
     mv60 = m60[-1] - m60[0] if len(m60) >= 2 else 0.0
-    s1m = sg * math.sqrt(60)
     bk, imb = S.get("book"), None
     if bk and bk.get("imb") is not None and now - bk.get("t", 0) < 10:
         imb = (2 * bk["imb"] - 1) * sgn
@@ -696,7 +719,7 @@ def check15(side, now, px, op):
     s5 = l5[::5]
     crosses = sum(1 for a, b in zip(s5, s5[1:]) if (a - op) * (b - op) < 0)
     s15 = l5[::15]
-    jump = max((abs(b - a) for a, b in zip(s15, s15[1:])), default=0) / (sg * math.sqrt(15))
+    jump = max((abs(b - a) for a, b in zip(s15, s15[1:])), default=0) / (s1m / 2)
     sbps = s1m / px * 1e4
     gates = {"crosses": crosses <= C15_MAX_CROSSES, "jump": jump <= C15_MAX_JUMP, "vol": sbps <= C15_MAX_SIG_BPS}
     return {"data": True, "n": sum(sig.values()), "sig": sig, "gates": gates, "gates_ok": all(gates.values()),
@@ -733,9 +756,9 @@ def lag_step(now):
             out = "held to end"
         elif CHK15 and not a.get("risky") and side_bid is not None and side_bid >= a["ask"] + 0.02 and op is not None:
             # 15M AI rule for 15m scalps: only hold for the big target while the model still backs it; otherwise take the profit
-            fu, tl = fair_up(px, now), ws + WINDOW - now
-            if fu is not None:
-                ps = fu if a["side"] == "UP" else 1 - fu
+            tl = ws + WINDOW - now
+            ps = prob15(a["side"], now, px, op, tl)
+            if ps is not None:
                 if ps < 0.5 or (tl <= C15_MAX_TAU and (ps < C15_MIN_P or check15(a["side"], now, px, op)["n"] < C15_MIN_SIGNALS)):
                     out = "took profit"
         if out:
@@ -1275,10 +1298,14 @@ def _compute(now):
                    and not (VALUE_PR_MIN is not None and prs is not None and prs <= VALUE_PR_MIN))
         c15_ok = True
         if CHK15:
+            # 15M AI decides 15m calls with its own chance and its own safety gates (HLP's older checks, like the 3:00 cutoff, don't apply)
+            p15 = prob15(side, now, px, op, tau)
             ck = check15(side, now, px, op)
-            c15_ok = bool(ck["data"] and C15_MIN_TAU <= tau <= C15_MAX_TAU and sure >= C15_MIN_P and ck["n"] >= C15_MIN_SIGNALS and ck["gates_ok"])
-            out["chk15"] = dict(ck, ok=c15_ok, p=round(sure, 3), tau_ok=C15_MIN_TAU <= tau <= C15_MAX_TAU)
-            vok = base_ok and c15_ok and ask is not None and sure - ask - rate * ask * (1 - ask) >= C15_EDGE
+            c15_ok = bool(ck["data"] and p15 is not None and C15_MIN_TAU <= tau <= C15_MAX_TAU and p15 >= C15_MIN_P and ck["n"] >= C15_MIN_SIGNALS and ck["gates_ok"])
+            out["chk15"] = dict(ck, ok=c15_ok, p=None if p15 is None else round(p15, 3), tau_ok=C15_MIN_TAU <= tau <= C15_MAX_TAU)
+            vok = (not gates and ask is not None and VALUE_LO <= ask <= VALUE_HI and c15_ok
+                   and not (VALUE_PR_MIN is not None and prs is not None and prs <= VALUE_PR_MIN)
+                   and p15 - ask - rate * ask * (1 - ask) >= C15_EDGE)
         else:
             vok = base_ok and zr >= VALUE_MIN_Z and tau <= VALUE_MAX_TAU and tau >= VALUE_MIN_TAU and pc_ - ask >= VALUE_EDGE
         if vok:
@@ -1408,8 +1435,8 @@ def held_by(out, gates, chop, cost_block, cst, sk, sk_why, td_block, st_block, u
             return "15m rule: calls wait until 4:00 left"
         if tau < C15_MIN_TAU:
             return "15m rule: too late (under 1:05 left)"
-        if sure < C15_MIN_P:
-            return "15m rule: under 78% sure"
+        if (c.get("p") or 0) < C15_MIN_P:
+            return "15m rule: %s sure, needs 78%%" % ("?" if c.get("p") is None else "%d%%" % round(c["p"] * 100))
         if not c["gates"].get("crosses", True):
             return "15m rule: BTC keeps crossing the price to beat"
         if not c["gates"].get("jump", True):
@@ -1837,8 +1864,18 @@ def update_call(c, t):
         against = spot is not None and ((spot < call["stop"]) if call["side"] == "UP" else (spot > call["stop"]))
         call["stop_n"] = call.get("stop_n", 0) + 1 if against else 0
         ex = None
+        p15 = prob15(call["side"], t, spot, S.get("open"), c.get("tau")) if CHK15 else None
+        if CHK15 and p15 is not None:
+            call["p15"] = round(p15, 3)
+            call["low15"] = call.get("low15", 0) + 1 if p15 < C15_EXIT_P else 0
         if bid and bid >= call["target"]:
             ex = "target"
+        elif CHK15:   # 15M AI exits: its chance under 60% (2 checks in a row), or the market pays 3¢+ more than its chance
+            if call.get("low15", 0) >= 2:
+                ex = "cancelled"
+                call["p_end"] = p15
+            elif p15 is not None and bid and bid >= p15 + C15_EXIT_OVER:
+                ex = "target" if bid > call["ask"] else "cancelled"
         elif call["stop_n"] >= 2 and not RIDE15:        # two seconds through the stop, not one stray tick
             ex = "stop"
         elif call["exit_tau"] and c["tau"] <= call["exit_tau"]:
