@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v140"
+VERSION = "v141"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -1894,6 +1894,9 @@ def update_call(c, t):
     del S["phist"][:-400]
 
 
+CALLS_LOCK = threading.Lock()
+
+
 def log_call(ws, op, close):
     call = S["call"]
     if not call or call["ws"] != ws or op is None:
@@ -1905,7 +1908,7 @@ def log_call(ws, op, close):
     went_up = int(close >= op)   # Polymarket: Up wins ties
     right = went_up if call["side"] == "UP" else 1 - went_up
     new = not os.path.exists(CALLS)
-    with open(CALLS, "a", newline="") as f:
+    with CALLS_LOCK, open(CALLS, "a", newline="") as f:
         w = csv.writer(f)
         if new:
             w.writerow(["window_start", "side", "secs_left_at_call", "ask_at_call", "pay_up_to", "model_chance_at_call", "status_at_end", "went_up", "call_was_right", "kind", "reached_78c", "book_imbalance", "coinbase_buy_share", "binance_minus_coinbase", "binance_lead_5s", "spot_pressure_for_side", "top5_bid_ask_ratio", "trend_5m", "atr_1m", "target", "stop_btc", "exit_reason", "exit_bid", "profit_per_share", "profitable"])
@@ -1922,6 +1925,72 @@ def log_call(ws, op, close):
             S["loss_pause_until"] = time.time() + LOSS_PAUSE
         S["last_result"] = {"ws": ws, "won": profitable, "pnl": round(pnl, 4), "side": call["side"]}
         w.writerow([ws, call["side"], call["tau"], call["ask"], call["ceiling"], round(call["p"], 4), call["status"], went_up, right, call.get("kind", "sure"), int(call.get("peak_bid", 0) >= EARLY_TARGET), call.get("imb"), call.get("flow"), call.get("bn_gap"), call.get("bn_lead"), call.get("pr"), call.get("b5"), call.get("trend5"), call.get("atr"), call.get("target"), round(call.get("stop") or 0, 2), call["status"], call.get("exit_bid"), round(pnl, 4), profitable])
+
+
+OFFICIAL_DONE = os.path.join(HERE, "official_checked%s.json" % _SFX)
+
+
+def backfill_official():
+    """One-time fix: call rows written before v139 were scored on our own close estimate, which was wrong on ~7% of windows.
+    Re-score each old row on Polymarket's official settlement, so the record (and HLP Orders' choice of trading style) is right."""
+    if GOLD:
+        return
+    time.sleep(20)
+    try:
+        done = set(json.load(open(OFFICIAL_DONE)))
+    except Exception:
+        done = set()
+    try:
+        with open(CALLS, newline="") as f:
+            rows = list(csv.reader(f))
+    except Exception:
+        return
+    if len(rows) < 2:
+        return
+    ix = {k: i for i, k in enumerate(rows[0])}
+    fixed, checked = 0, 0
+    for r in rows[1:]:
+        ws = r[ix["window_start"]]
+        if ws in done or len(r) < len(rows[0]):
+            continue
+        slug = time.strftime("cpc-btc-updown-%dm-%%Y-%%m-%%d-%%H%%Mz" % MINUTES, time.gmtime(int(float(ws))))
+        try:
+            apt = get_json("https://gateway.polymarket.us/v1/market/slug/%s" % slug)["market"].get("assetPriceTerms") or {}
+            op, cl = _num(apt.get("priceToBeat")), _num(apt.get("settlementPrice"))
+        except Exception:
+            op = cl = None
+        time.sleep(0.3)
+        if op is None or cl is None:
+            continue
+        checked += 1
+        done.add(ws)
+        went_up = int(cl >= op)
+        right = went_up if r[ix["side"]] == "UP" else 1 - went_up
+        if str(right) == r[ix["call_was_right"]] and str(went_up) == r[ix["went_up"]]:
+            continue
+        fixed += 1
+        r[ix["went_up"]], r[ix["call_was_right"]] = str(went_up), str(right)
+        if r[ix["exit_reason"]] not in ("target", "time", "stop", "cancelled") or r[ix["exit_bid"]] in ("", None):
+            a = float(r[ix["ask_at_call"]] or 0)
+            pnl = right - a - US_FEE_RATE * a * (1 - a)   # held to the end: the profit depends on the official result
+            r[ix["profit_per_share"]], r[ix["profitable"]] = str(round(pnl, 4)), str(int(pnl > 0))
+    if fixed:
+        with CALLS_LOCK:
+            try:   # rows added since we read the file are kept as they are
+                with open(CALLS, newline="") as f:
+                    now_rows = list(csv.reader(f))
+                tmp = CALLS + ".tmp"
+                with open(tmp, "w", newline="") as f:
+                    csv.writer(f).writerows(rows + now_rows[len(rows):])
+                os.replace(tmp, CALLS)
+            except Exception as e:
+                S["dbg"]["backfill_err"] = str(e)[:200]
+                return
+    try:
+        json.dump(sorted(done), open(OFFICIAL_DONE, "w"))
+    except Exception:
+        pass
+    S["dbg"]["backfill"] = {"checked": checked, "fixed": fixed}
 
 
 PENDING = []   # gold windows waiting for Polymarket's settlement price
@@ -3916,6 +3985,7 @@ if __name__ == "__main__":
     start_ws()
     threading.Thread(target=price_loop, daemon=True).start()
     threading.Thread(target=settle_loop, daemon=True).start()
+    threading.Thread(target=backfill_official, daemon=True).start()
     threading.Thread(target=market_loop, daemon=True).start()
     threading.Thread(target=us_loop, daemon=True).start()
     threading.Thread(target=lag_loop, daemon=True).start()
