@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v138"
+VERSION = "v139"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -1764,7 +1764,7 @@ def log_journal(ws, op, close):
     if op is None or close is None:
         S["jq"] = []
         return
-    went_up = int(close > op)
+    went_up = int(close >= op)   # Polymarket: Up wins ties
     fee = US_FEE_RATE if S["us"] else FEE_RATE
     wl = time.strftime("%Y-%m-%d %H:%M", time.localtime(ws))
     rows = []
@@ -1815,7 +1815,7 @@ def log_window(ws, op, close):
             w.writerow(["window_start", "secs_left", "spot_pressure", "p_up", "went_up", "top5_bid_ask_ratio"])
         for k, s in sorted(S["snaps"].items(), reverse=True):
             if len(s) > 3 and s[3] is not None:
-                w.writerow([ws, k, round(s[3], 3), round(s[0], 4), int(close > op), s[4] if len(s) > 4 else None])
+                w.writerow([ws, k, round(s[3], 3), round(s[0], 4), int(close >= op), s[4] if len(s) > 4 else None])
     new = not os.path.exists(LOG)
     with open(LOG, "a", newline="") as f:
         w = csv.writer(f)
@@ -1899,7 +1899,7 @@ def log_call(ws, op, close):
                                           fair_value=round(call["p"], 4), confidence=round(call["p"], 4), target=call.get("target"),
                                           stop_btc=round(call.get("stop") or 0, 2), exit_reason=call["status"] if call["status"] != "active" else "held to end",
                                           exit_price=call.get("exit_bid"), exit_time_local=call.get("exit_time"), exit_spot=call.get("exit_spot")))
-    went_up = int(close > op)
+    went_up = int(close >= op)   # Polymarket: Up wins ties
     right = went_up if call["side"] == "UP" else 1 - went_up
     new = not os.path.exists(CALLS)
     with open(CALLS, "a", newline="") as f:
@@ -1925,7 +1925,7 @@ PENDING = []   # gold windows waiting for Polymarket's settlement price
 
 
 def settle_loop():
-    """Gold: score each finished window on Polymarket's official settlement price (it appears shortly after the window ends).
+    """Score each finished window on Polymarket's official settlement price and price to beat (they appear ~20 s after the window ends).
     After 10 minutes without one, fall back to our own close (PAX Gold plus the gap) and note it."""
     while True:
         time.sleep(10)
@@ -1935,6 +1935,9 @@ def settle_loop():
                 m = get_json("https://gateway.polymarket.us/v1/market/slug/%s" % pd_["slug"])["market"]
                 apt, md = m.get("assetPriceTerms") or {}, m.get("metadata") or {}
                 close = _num(apt.get("settlementPrice")) or _num(md.get("metals_settlement_price"))
+                optb = _num(apt.get("priceToBeat")) or _num(md.get("price_to_beat"))
+                if close is not None and optb is not None:
+                    pd_["op"] = optb   # score on the official price to beat too
                 S["dbg"]["last_settlement"] = {"slug": pd_["slug"], "settlementPrice": apt.get("settlementPrice"),
                                                "metals_settlement_price": md.get("metals_settlement_price"), "parsed": close}
             except Exception as e:
@@ -1967,8 +1970,11 @@ def price_loop():
                 if S["win"] != ws:
                     if S["win"] is not None:
                         # the close goes onto the same index as the price to beat (gold: PAX Gold runs about $20 under spot gold)
-                        cl = (S["last_price"] or px) + (S.get("basis", 0.0) if S["us"] else 0.0)
-                        if GOLD and S["us"] and S.get("us_slug"):   # gold: wait for Polymarket's own settlement price, then score
+                        # our own close estimate, only used if Polymarket's settlement price never shows up: like the official one,
+                        # the average of the last minute (BTC used to take one spot price at the bell, and was wrong on 11 of 86 5m call windows)
+                        last = [q for tt, q in list(prices) if S["win"] + WINDOW - 60 <= tt <= S["win"] + WINDOW]
+                        cl = (statistics.mean(last) if len(last) >= 20 else (S["last_price"] or px)) + (S.get("basis", 0.0) if S["us"] else 0.0)
+                        if S["us"] and S.get("us_slug"):   # wait for Polymarket's own settlement price, then score (gold and BTC)
                             PENDING.append({"ws": S["win"], "op": S["open"], "cl": cl, "slug": S["us_slug"], "t": t,
                                             "call": S["call"], "jq": S.get("jq", []), "snaps": S["snaps"], "jsnaps": S.get("jsnaps", {})})
                         else:
@@ -3906,8 +3912,7 @@ if __name__ == "__main__":
     load_lags()
     start_ws()
     threading.Thread(target=price_loop, daemon=True).start()
-    if GOLD:
-        threading.Thread(target=settle_loop, daemon=True).start()
+    threading.Thread(target=settle_loop, daemon=True).start()
     threading.Thread(target=market_loop, daemon=True).start()
     threading.Thread(target=us_loop, daemon=True).start()
     threading.Thread(target=lag_loop, daemon=True).start()
