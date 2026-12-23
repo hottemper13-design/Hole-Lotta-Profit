@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v143"
+VERSION = "v144"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -170,6 +170,9 @@ def update_basis(t, ws):
 
 
 REC = []   # 1 = a past call was right (held to the end), 0 = wrong; oldest first
+# The shown record starts fresh at a rule change. 15-minute BTC: reset Dec 23, 2026 4:00 AM Chicago, when v143's new 15m rule began.
+# calls_15m.csv keeps every past call; only the score on the page starts over.
+REC_SINCE = 1798020000 if (MINUTES == 15 and not GOLD) else 0
 
 
 def load_rec():
@@ -181,6 +184,8 @@ def load_rec():
         pass
     try:
         for r in csv.DictReader(open(CALLS)):
+            if float(r.get("window_start") or 0) < REC_SINCE:
+                continue
             v = r.get("profitable") if r.get("profitable") not in (None, "") else r.get("call_was_right")
             REC.append(1 if str(v).strip() in ("1", "True") else 0)
     except Exception:
