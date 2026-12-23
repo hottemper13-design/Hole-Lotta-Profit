@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v144"
+VERSION = "v145"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -627,7 +627,7 @@ LAG_FAIR_MOVE = 0.06   # the spot break must move fair odds by at least this muc
 LAG_LIFE = 30          # seconds a lag signal stays open
 FLIP_GAIN = 0.07       # "Riskier" scalps (under 45¢) are quick flips: sell 7¢ up...
 FLIP_LIFE = 45         # ...or at the market after this many seconds. Held to the end they were right only 6 of 20 times (Dec 17-19)
-LAG_PRACTICE = MINUTES == 5 and not GOLD   # 5-minute scalps run in practice: still tracked and logged (lags.csv), never shown as a call,
+LAG_PRACTICE = False   # 5-minute scalps live again from v145 (practice Dec 20-23: 35 of 39 won, +$3.93 a share). Set True to practice: still tracked and logged (lags.csv), never shown as a call,
 #   so HLP Orders (which buys when the bot reports a live scalp) doesn't trade them either
 LAG_COOLDOWN = 20      # seconds between lag signals
 FT = deque(maxlen=6000)   # fast spot price, median of the live exchange feeds, about 5 times a second
