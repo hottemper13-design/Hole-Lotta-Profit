@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v141"
+VERSION = "v142"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -72,6 +72,12 @@ C15_SIG_FLOOR_BPS = 2.0              # its volatility: spread of 15-second moves
 C15_EXIT_P, C15_EXIT_OVER = 0.60, 0.03   # its exits for a call: sell if its chance drops under 60%, or the bid gets 3¢+ above its chance
 C15_MAX_CROSSES, C15_MAX_JUMP, C15_MAX_SIG_BPS = 4, 4.0, 12.0   # safety: <=4 crosses of the price to beat in 5 min, no 15-second jump
 #   over 4 normal moves, 1-minute volatility under 12 basis points
+# 5-minute BTC calls go WITH the market, not against it (journal, official results, 1,318 windows Dec 17-23): the bigger HLP's model
+# disagreed with the price, the more often it was wrong. A call needs all of: the 5-minute trend pointing the lean's way, BTC at least
+# 0.25 of a normal 1-minute move (ATR) past the price to beat, 2:10 to 0:55 left, and the side priced 30-85¢.
+# Tested: Dec 17-20 77% right; Dec 21-23 (not used to pick the rule) 80.5% right; 68-90% every day. HLP's old 5m calls: ~62-65%.
+RULE5 = MINUTES == 5 and not GOLD
+R5_MAX_TAU, R5_MIN_TAU, R5_GAP_ATR, R5_LO, R5_HI = 130, 55, 0.25, 0.30, 0.85
 VALUE_MIN_Z = 0.35     # ...and BTC at least this many "expected moves" past the price to beat on the called side. Calls closer than that
                        # were coin flips: 3 wins, 5 losses, -32¢ total (Dec 18-19), while every call further away made money
 VALUE_MAX_TAU = 180 if MINUTES == 5 else 9999   # 5m: no value calls with more than 3:00 left. On live prices (Dec 19) calls with over 3:00 left
@@ -1309,6 +1315,14 @@ def _compute(now):
             vok = (not gates and ask is not None and VALUE_LO <= ask <= VALUE_HI and c15_ok
                    and not (VALUE_PR_MIN is not None and prs is not None and prs <= VALUE_PR_MIN)
                    and p15 - ask - rate * ask * (1 - ask) >= C15_EDGE)
+        elif RULE5:
+            atr = (vol or {}).get("atr")
+            gap_atr = abs(px - op) / atr if atr and px is not None and op is not None else None
+            r5 = {"trend": (stc or {}).get("trend") == side, "gap": gap_atr is not None and gap_atr >= R5_GAP_ATR,
+                  "time": R5_MIN_TAU <= tau <= R5_MAX_TAU, "price": ask is not None and R5_LO <= ask <= R5_HI}
+            c15_ok = all(r5.values())
+            out["rule5"] = dict(r5, ok=c15_ok, gap_atr=None if gap_atr is None else round(gap_atr, 2))
+            vok = not gates and c15_ok
         else:
             vok = base_ok and zr >= VALUE_MIN_Z and tau <= VALUE_MAX_TAU and tau >= VALUE_MIN_TAU and pc_ - ask >= VALUE_EDGE
         if vok:
@@ -1325,7 +1339,7 @@ def _compute(now):
             if (shrunk - ask - rate * ask * (1 - ask) >= 0.05 and steady_secs(side, now, EARLY_MIN_P) >= EARLY_STEADY
                     and prs is not None and prs >= PR_EARLY and not up_block and not st_block and not td_block and not chop and not cost_block and not sk):
                 kind = "early"
-        if CHK15 and kind in ("sure", "early") and not c15_ok:   # 15m: every call follows the 15M AI rules
+        if (CHK15 or RULE5) and kind in ("sure", "early") and not c15_ok:   # 15m: 15M AI rules; 5m: the with-the-market rule
             kind = None
         out["cand_kind"] = kind
         out["cand_ok"] = kind is not None
@@ -1429,6 +1443,18 @@ def held_by(out, gates, chop, cost_block, cst, sk, sk_why, td_block, st_block, u
     v = out.get("value") or {}
     if v.get("steady"):
         return "value entry: edge held %d of %ds" % (v["steady"], VALUE_STEADY)
+    r = out.get("rule5")
+    if r and not r.get("ok"):
+        if tau > R5_MAX_TAU:
+            return "5m rule: calls wait until 2:10 left"
+        if tau < R5_MIN_TAU:
+            return "5m rule: too late (under 0:55 left)"
+        if not r["trend"]:
+            return "5m rule: the 5-minute trend points the other way"
+        if not r["gap"]:
+            return "5m rule: BTC too close to the price to beat (%s of a normal minute's move, needs 0.25)" % ("?" if r.get("gap_atr") is None else r["gap_atr"])
+        if not r["price"]:
+            return "5m rule: price outside 30-85¢"
     c = out.get("chk15")
     if c and not c.get("ok"):
         names = {"cushion": "cushion", "trend": "trend", "book": "order book", "momentum": "momentum"}
