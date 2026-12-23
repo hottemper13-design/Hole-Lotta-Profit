@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v142"
+VERSION = "v143"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -77,6 +77,11 @@ C15_MAX_CROSSES, C15_MAX_JUMP, C15_MAX_SIG_BPS = 4, 4.0, 12.0   # safety: <=4 cr
 # 0.25 of a normal 1-minute move (ATR) past the price to beat, 2:10 to 0:55 left, and the side priced 30-85¢.
 # Tested: Dec 17-20 77% right; Dec 21-23 (not used to pick the rule) 80.5% right; 68-90% every day. HLP's old 5m calls: ~62-65%.
 RULE5 = MINUTES == 5 and not GOLD
+# 15-minute BTC calls also go with the market (journal, official results, 496 windows Dec 17-23): the 5-minute trend and the order book
+# both on the lean's side, 10:00 to 2:00 left, side priced 60-85¢. Dec 17-20: 82.1% right (95 windows); Dec 21-23: 82.1% (78 windows).
+# This replaces the 15M AI entry rules (since Dec 21 15M AI itself was 6 of 9, -$1.10); 15M AI's check still guides 15m scalp profit-taking.
+RULE15 = MINUTES == 15 and not GOLD
+R15_MAX_TAU, R15_MIN_TAU, R15_LO, R15_HI = 605, 120, 0.60, 0.85
 R5_MAX_TAU, R5_MIN_TAU, R5_GAP_ATR, R5_LO, R5_HI = 130, 55, 0.25, 0.30, 0.85
 VALUE_MIN_Z = 0.35     # ...and BTC at least this many "expected moves" past the price to beat on the called side. Calls closer than that
                        # were coin flips: 3 wins, 5 losses, -32¢ total (Dec 18-19), while every call further away made money
@@ -1306,7 +1311,15 @@ def _compute(now):
         base_ok = (not gates and ask is not None and VALUE_LO <= ask <= VALUE_HI and not chop and not cost_block and not skv
                    and not (VALUE_PR_MIN is not None and prs is not None and prs <= VALUE_PR_MIN))
         c15_ok = True
-        if CHK15:
+        if RULE15:
+            b5 = ((ug or {}).get("book5") or {}).get("ratio")
+            r15 = {"trend": (stc or {}).get("trend") == side,
+                   "book": b5 is not None and (b5 > 1 if side == "UP" else b5 < 1),
+                   "time": R15_MIN_TAU <= tau <= R15_MAX_TAU, "price": ask is not None and R15_LO <= ask <= R15_HI}
+            c15_ok = all(r15.values())
+            out["rule15"] = dict(r15, ok=c15_ok, book=b5)
+            vok = not gates and c15_ok
+        elif CHK15:
             # 15M AI decides 15m calls with its own chance and its own safety gates (HLP's older checks, like the 3:00 cutoff, don't apply)
             p15 = prob15(side, now, px, op, tau)
             ck = check15(side, now, px, op)
@@ -1443,6 +1456,18 @@ def held_by(out, gates, chop, cost_block, cst, sk, sk_why, td_block, st_block, u
     v = out.get("value") or {}
     if v.get("steady"):
         return "value entry: edge held %d of %ds" % (v["steady"], VALUE_STEADY)
+    r = out.get("rule15")
+    if r and not r.get("ok"):
+        if tau > R15_MAX_TAU:
+            return "15m rule: calls wait until 10:00 left"
+        if tau < R15_MIN_TAU:
+            return "15m rule: too late (under 2:00 left)"
+        if not r["trend"]:
+            return "15m rule: the 5-minute trend points the other way"
+        if not r["book"]:
+            return "15m rule: the order book leans the other way"
+        if not r["price"]:
+            return "15m rule: price outside 60-85¢"
     r = out.get("rule5")
     if r and not r.get("ok"):
         if tau > R5_MAX_TAU:
@@ -1899,7 +1924,7 @@ def update_call(c, t):
             call["low15"] = call.get("low15", 0) + 1 if p15 < C15_EXIT_P else 0
         if bid and bid >= call["target"]:
             ex = "target"
-        elif CHK15:   # 15M AI exits: its chance under 60% (2 checks in a row), or the market pays 3¢+ more than its chance
+        elif CHK15 and not RULE15:   # 15M AI exits: its chance under 60% (2 checks in a row), or the market pays 3¢+ more than its chance
             if call.get("low15", 0) >= 2:
                 ex = "cancelled"
                 call["p_end"] = p15
