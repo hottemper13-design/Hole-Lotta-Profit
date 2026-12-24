@@ -40,7 +40,7 @@ CHILD_PORT = None                          # set in the main copy once the 15-mi
 
 PORT = 8777
 PHONE = "--phone" in sys.argv          # also serve the page to phones and other devices (same Wi-Fi, or a private VPN like Tailscale)
-VERSION = "v145"
+VERSION = "v146"
 WINDOW = 60 * MINUTES
 US_FEE_RATE = 0.11     # Polymarket US taker fee coefficient: 0.11 under $10k 30-day volume, 0.10, 0.09, or 0.0695 above (see docs.polymarket.us/fees)
 FEE_RATE = 0.05        # taker fee rate for BTC 5-min markets: fee = rate * p * (1 - p) per share
@@ -953,7 +953,7 @@ TARGET_SHARE = 0.6        # sell target: entry price plus this share of the dist
 EXIT_TAU = 90 if MINUTES == 5 else 180   # sell whatever the price once this many seconds remain
 STOP_ATR = 1.0            # hard stop: BTC this many 1-minute ATRs against the entry's spot price
 RIDE15 = MINUTES == 15    # 15-minute markets: no hard stop, and cancel only on a firm change of mind. On Dec 18 all 4 hard stops
-NO_CANCEL5 = MINUTES == 5   # 5-minute calls: keep the sell target and hard stop, no model cancel. Dec 19 overnight: 5 of 7 cancelled
+NO_CANCEL5 = MINUTES == 5 or (MINUTES == 15 and not GOLD)   # 15m BTC too from v146 (its with-the-market rule was tested holding to the target or the end). 5-minute calls: keep the sell target and hard stop, no model cancel. Dec 19 overnight: 5 of 7 cancelled
                             # calls went on to win; cancels saved $0.71 but cost $3.17 (-$0.39 a share with cancels, about +$1.80 without)
 RIDE_CANCEL = 0.35        # and most cancels got out of 15m calls that went on to win (made +$0.64 a share vs +$3.29 held to the end)
 LATE_CUTOFF = 120 if MINUTES == 5 else 180   # seconds: inside this, no new entries...
@@ -1253,6 +1253,10 @@ def _compute(now):
         ask = sd["ask"]
         cents = lambda x: "-" if x is None else "%d¢" % round(x * 100)
         ceiling = max_price(0.5 + SHRINK * (sure - 0.5), rate)   # most worth paying, using a cautious probability
+        if (RULE5 or RULE15) and ask is not None:
+            # with-the-market rules buy at the market's price: the model's own "worth" no longer caps it (that cap blocked 15 of 17
+            # rule calls on Dec 23). Pay up to 2¢ over the ask at the call, never above the rule's top price.
+            ceiling = min(R5_HI if RULE5 else R15_HI, ask + 0.02)
         gates = []
         if GOLD and not GOLD_CALLS:
             gates.append("Gold calls are paused while the gold model is checked. It still shows its lean and logs every window.")
@@ -1380,6 +1384,8 @@ def _compute(now):
             else:
                 cask = sides[cs]["ask"]
                 cceil = max_price(0.5 + SHRINK * (cp - 0.5), rate)
+                if (RULE5 or RULE15) and call.get("limit"):
+                    cceil = call["limit"]   # the limit set at the call, not the model's worth
                 if cceil is not None and call.get("limit"):
                     cceil = min(cceil, call["limit"])   # the limit set at the call; it never rises as the price runs
                 price_ok = cask is not None and cceil is not None and cask <= cceil
